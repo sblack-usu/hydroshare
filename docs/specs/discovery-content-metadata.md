@@ -12,7 +12,7 @@ D3. Return resource cards, deduplicated by resource identifier, with a concise e
 
 ## 3. File metadata requirements
 D4. Independently index ordinary file inventory metadata even for unsupported scientific formats. Support file name, extension, size and media type/format when known. Provide keyword matching for names and explicit filters for all four fields, including size ranges. Distinguish extension from scientific content type (a .nc file need not have a successfully extracted NetCDF type). Unknown media type must not be invented.
-D5. Recommended query semantics: multiple file-level filters match one file; when file and scientific filters are combined, require a matching member file of the matching content type, unless a separate resource-wide file search is explicitly offered. This cross-scope behavior is proposed, not yet agreed. Show matching file names and relevant attributes in results. Use full relative paths to distinguish identical basenames.
+D5. Required query semantics: multiple file-level filters match one file; when file and scientific filters are combined, require a matching member file of the matching content type, unless a separate resource-wide file search is explicitly offered. The combined predicates must match an associated file and content type, not unrelated members of the same resource. Show matching file names and relevant attributes in results. Use full relative paths to distinguish identical basenames.
 
 ## 4. Synchronization and access
 D6. Index content-type metadata only after HS Extract successfully publishes a coherent revision. Newly processing content types do not appear and need no processing indicator. Existing successful revisions may remain until superseded; do not index failed or partial output. File inventory is independent of scientific extraction success.
@@ -24,6 +24,7 @@ Evaluate Atlas embedded documents for content types and files, using same-elemen
 Use an event consumer to read and validate the publication manifest and update index state. Reconcile current revisions periodically or on demand. Do not require full data-file downloads for file inventory indexing.
 
 ## 6. Acceptance criteria
+- A CSV temperature file and unrelated NetCDF precipitation file do not satisfy a combined CSV/precipitation query.
 - Resource with separate precipitation, Utah and 2020 content types does not match the combined scientific query; one content type satisfying all three does.
 - Keyword search finds a resource through extracted variable metadata and explains the match.
 - Results are resource cards with expandable matching content details and working deep links.
@@ -35,4 +36,4 @@ Use an event consumer to read and validate the publication manifest and update i
 - Existing resource search behavior, pagination and resource counts remain correct.
 
 ## 7. Open decisions and verification
-Confirm combined file/content filter semantics, exact scientific filter fields and units, spatial intersection behavior, temporal interval boundaries, ranking and facet UX. Verify Atlas capabilities and scalability on representative resources; choose index layout after tests. Define event contract and latency targets, migration/backfill strategy, and access-revocation tests. No implementation or deployment is implied by this draft.
+Confirm exact scientific filter fields and units, spatial intersection behavior, temporal interval boundaries, ranking and facet UX. Verify Atlas capabilities and scalability on representative resources; choose index layout after tests. Track the separate Discovery indexing investigation before selecting an architecture. Define event contract and latency targets, migration/backfill strategy, and access-revocation tests. No implementation or deployment is implied by this draft.
