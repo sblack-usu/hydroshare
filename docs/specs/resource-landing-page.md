@@ -37,3 +37,8 @@ Migrate incrementally per resource; preserve existing authored metadata and prov
 ## 9. Implementation notes and verification
 Use a discriminated schema registry and metadata resolver in the landing-page Vue application. Existing schema vocabulary and paths should be reused where compatible. Verify proxy conditional writes, credential scoping, browser CORS/ETag exposure, existing schema compatibility and migration parity. Exact component names and deep-link syntax are implementation choices.
 Prior design reference: HydroShare Collection and Dataset Resource Landing Page Design (July 2026); related issues #6016, #6021, #6265, #6381, #6392.
+
+## 10. Schema evolution and published metadata history (agreed)
+Support mixed schema versions within a resource. Resolve each document's declared version using a retained schema registry for viewing, validation and editing; do not assume all content types use the latest schema. Preserve original authored values and last valid metadata when migration requires review; surface safe review status to authorized editors. Published authored metadata, original data, DOI and citation remain immutable even when derived metadata is regenerated.
+Show the latest successful generation by default. Historical successful generations of published resources are available through stable S3 paths and a machine-readable history manifest under the resource's access rules. A landing-page history interface is out of scope for the initial implementation.
+Acceptance: mixed-version resources render correctly; migration review does not hide valid metadata; published metadata regeneration does not enable authored edits.
