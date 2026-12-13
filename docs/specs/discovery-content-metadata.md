@@ -37,3 +37,8 @@ Use an event consumer to read and validate the publication manifest and update i
 
 ## 7. Open decisions and verification
 Confirm exact scientific filter fields and units, spatial intersection behavior, temporal interval boundaries, ranking and facet UX. Verify Atlas capabilities and scalability on representative resources; choose index layout after tests. Track the separate Discovery indexing investigation before selecting an architecture. Define event contract and latency targets, migration/backfill strategy, and access-revocation tests. No implementation or deployment is implied by this draft.
+
+## 8. Batching and schema evolution (agreed)
+Consume one logical update per successful resource-level HS Extract publication, not per incoming file event. Delivery may be duplicated; use idempotent revision-aware indexing and reconciliation to recover interrupted or missed updates. Preserve independent file inventory and access-revocation behavior.
+Normalize supported schema versions into a common searchable representation, including mixed-version content types within a single resource. Use explicit version-specific mappings; do not invent values for absent or incompatible fields. Retain last valid searchable output until a successful replacement is available. Background migrations are administrator-initiated and rate-limited; index successful replacements incrementally.
+For published resources, index only the latest successful generation even though historical generations remain accessible via S3. Do not index historical duplicates or restricted provenance. Test mixed-version matching, migration updates, duplicate events and published-generation replacement without duplicate resource hits.
