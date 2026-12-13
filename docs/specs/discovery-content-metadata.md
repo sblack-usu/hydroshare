@@ -1,0 +1,38 @@
+# Discovery: scientific content-type and file metadata
+Status: Proposed design, 2026-12-13
+Companion: [HS Extract](hs-extract.md), [Landing page](resource-landing-page.md).
+
+## 1. Objective
+Extend HydroShare Discovery using its MongoDB Atlas search infrastructure so researchers can find resources by scientific content and ordinary file metadata, without changing the primary result entity from resource to file or content type.
+
+## 2. Scientific metadata requirements
+D1. Search successfully published content-type metadata alongside existing resource metadata in keyword search. Include supported scientific fields such as variable names, descriptions, units, spatial and temporal coverage where available.
+D2. Provide explicit filters for content type, variables, spatial and temporal coverage. All content-type filters in one query must match the same content-type instance. For example, precipitation, Utah and 2020 must match one content type, not three unrelated datasets. Resource-level filters continue to apply to the parent resource.
+D3. Return resource cards, deduplicated by resource identifier, with a concise explanation of matching content types and relevant matched values. Allow expansion for more detail and link directly to the content type on the resource landing page. Do not present unrelated content types as matches. Keep resource counts distinct from matched content-type counts if both are shown.
+
+## 3. File metadata requirements
+D4. Independently index ordinary file inventory metadata even for unsupported scientific formats. Support file name, extension, size and media type/format when known. Provide keyword matching for names and explicit filters for all four fields, including size ranges. Distinguish extension from scientific content type (a .nc file need not have a successfully extracted NetCDF type). Unknown media type must not be invented.
+D5. Recommended query semantics: multiple file-level filters match one file; when file and scientific filters are combined, require a matching member file of the matching content type, unless a separate resource-wide file search is explicitly offered. This cross-scope behavior is proposed, not yet agreed. Show matching file names and relevant attributes in results. Use full relative paths to distinguish identical basenames.
+
+## 4. Synchronization and access
+D6. Index content-type metadata only after HS Extract successfully publishes a coherent revision. Newly processing content types do not appear and need no processing indicator. Existing successful revisions may remain until superseded; do not index failed or partial output. File inventory is independent of scientific extraction success.
+D7. Update Discovery on successful publication events; remove deleted content types/files and replace stale metadata. Use revision-aware idempotent indexing, retry failures and reconcile missed events. Do not let delayed events resurrect deleted content. Resource access changes must invalidate search visibility independently of extraction success.
+D8. New scientific/file indexing is public-resource only, as agreed. Preserve existing resource-level Discovery behavior and do not expose private content via hits, snippets, counts, facets, maps or caches. Enforce current public status at serving time or equivalent fail-closed mechanism; do not rely solely on asynchronous removal. Never index editor-only provenance or error details.
+
+## 5. Proposed technical approach
+Evaluate Atlas embedded documents for content types and files, using same-element matching for nested predicates; verify support for spatial operators, facets and scoring in the actual Atlas index configuration. Alternatively use separate child documents/collections and aggregate by resource, preserving same-child matching, correct pagination and resource counts. Large file inventories may exceed MongoDB document or Atlas index limits; benchmark before choosing. Store stable resource/content identifiers, paths, normalized searchable values, geometries/time intervals and published revision. Preserve existing resource search ranking and filters; tune weighting of scientific keyword matches. Normalize extensions case-insensitively and retain original filenames; represent size in bytes. Use authoritative file format metadata when available. Exact normalization of compound extensions and MIME fallback is open.
+Use an event consumer to read and validate the publication manifest and update index state. Reconcile current revisions periodically or on demand. Do not require full data-file downloads for file inventory indexing.
+
+## 6. Acceptance criteria
+- Resource with separate precipitation, Utah and 2020 content types does not match the combined scientific query; one content type satisfying all three does.
+- Keyword search finds a resource through extracted variable metadata and explains the match.
+- Results are resource cards with expandable matching content details and working deep links.
+- Name, extension, size and format filters find ordinary files even when scientific extraction is unsupported.
+- A .nc extension match is distinct from a NetCDF content-type match.
+- Pending new content types do not appear; successful revisions become searchable and deletions disappear.
+- Duplicate or delayed publication events cannot permanently regress the index.
+- Nonpublic content is absent from results, counts, facets, snippets and caches.
+- Existing resource search behavior, pagination and resource counts remain correct.
+
+## 7. Open decisions and verification
+Confirm combined file/content filter semantics, exact scientific filter fields and units, spatial intersection behavior, temporal interval boundaries, ranking and facet UX. Verify Atlas capabilities and scalability on representative resources; choose index layout after tests. Define event contract and latency targets, migration/backfill strategy, and access-revocation tests. No implementation or deployment is implied by this draft.
