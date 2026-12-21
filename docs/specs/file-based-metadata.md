@@ -2,6 +2,8 @@
 
 Proposed design · 2026-12-21 · [Architecture checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650)
 
+**Architecture package:** [Target architecture](architecture.md) · [Implementation roadmap](roadmap.md) · [Architecture diagrams](architecture-diagrams.md).
+
 ## Scope and sequence
 
 Read with the existing [resource landing page](resource-landing-page.md), [HS Extract](hs-extract.md) and [Discovery](discovery-content-metadata.md) designs. These proposals define implementation and acceptance criteria. They do not change production behavior.
