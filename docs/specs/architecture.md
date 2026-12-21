@@ -1,0 +1,87 @@
+# HydroShare target architecture: file-based metadata
+
+Status: proposed design for [architecture checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650). This is a synthesis of the detailed specifications, not a deployment description or an approved pilot commitment.
+
+**Companions:** [implementation roadmap](roadmap.md) · [architecture diagrams](architecture-diagrams.md) · [work-package estimates and existing foundations](file-based-metadata.md).
+
+## 1. Architectural intent
+
+Move resource and content-type descriptive metadata from database-managed structures to versioned, schema-governed JSON objects. Use the existing S3-compatible storage interface, authorization boundary, Celery event pipeline and Atlas Discovery. Separate generic repository functionality from scientific processing and presentation so a tenant need not deploy domain packages it does not use.
+
+The existing 4.x system provides S3-backed storage, direct authorized file access, metadata sidecars, event-driven extraction and a JSON-LD search synchronization path. The design extends these foundations rather than replacing them. See [existing foundation and implementation references](file-based-metadata.md#existing-foundation-and-incremental-delta).
+
+## 2. Logical boundaries
+
+```mermaid
+flowchart LR
+  C["Web UI and standard S3 clients"] --> A["Django identity, sharing and lifecycle"]
+  A --> P["S3 authorization proxy"]
+  C -->|"Scoped S3 reads and writes"| P
+  P --> O[("Object storage: data, user JSON, protected metadata")]
+  P --> E["Existing S3 event routing"]
+  E --> W["Celery: generic inventory, validation, merge"]
+  O --> W
+  S["Versioned schemas and policy"] --> A
+  S --> P
+  S --> W
+  W --> X["Optional scientific extractors"]
+  X --> W
+  W --> G["Verified metadata generations"]
+  G --> O
+  G --> I["Authorized Discovery synchronization"]
+  I --> D[("Atlas search index")]
+  C --> Q["Discovery API"]
+  A --> Q
+  D --> Q
+  Q --> C
+```
+
+Arrows are logical data/control paths. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
+
+| Boundary | Authoritative responsibility |
+| --- | --- |
+| Django and existing auth | Resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment, DOI orchestration. |
+| S3 proxy | Current rights, short-lived scoped access, schema and field-diff validation for authored JSON, optimistic concurrency and protected namespaces. |
+| S3-compatible object storage | Data files, authored metadata, protected system and extracted input revisions, immutable manifests, canonical JSON-LD and retained publication dependencies. |
+| Schema and policy registry | Immutable revisions, active tenant/type bindings, reader/transform versions and validated policy rules. |
+| HS Extract / Celery | Generic inventory, optional extraction, validation, precedence, provenance, batching, generation promotion, recovery and status. |
+| Discover / Atlas | Derived authorized searchable representation of the latest eligible resource version and successful generation. |
+
+## 3. End-to-end data contract
+
+Resource and content-type input documents reference their declared schema versions. Users edit only their authored JSON through S3; trusted workflows own system and extracted fields. An eligible user scalar wins until reset; protected fields remain system-authoritative. Collections and ordinary file inventory retain their own semantics. Files are identified by full resource-relative path; file replacement preserves identity, a move does not. Membership may overlap and removing a content type never removes files.
+
+A generation pins exact input revisions and schema, policy and extractor versions. Validate outputs, write immutable generation data, and advance a stable current pointer conditionally. On error retain the previous successful result and show safe status. A search update is tied to successful generation and effective access-policy revision. Published resource snapshots remain immutable, while permitted corrections and derived regeneration append new generations. Public presentation/search excludes restricted provenance and uses current access. Historical retained data does not confer authorization.
+
+Detailed specifications: [landing page](resource-landing-page.md), [HS Extract](hs-extract.md), [schemas](schema-registry.md), [access](metadata-access-policy.md), [generations](metadata-generations.md), [processing](metadata-processing.md), [Discovery](discovery-content-metadata.md), [versioning](resource-versioning.md), [retention](metadata-retention.md).
+
+## 4. Tenant deployment profiles (candidate)
+
+| Capability | Generic repository core | Domain-enabled repository |
+| --- | --- | --- |
+| Identity, resources, access, storage, file inventory | Required | Required |
+| Schema-based resource metadata, JSON-LD and basic search | Required | Required |
+| Scientific content-type extraction and presentation | Optional | Enable selected extensions |
+| Domain schemas and extractor-specific dependencies | Do not load disabled modules | Install declared dependencies for enabled extensions |
+| Advanced discovery and publication/API enhancements | Stage according to pilot acceptance | Stage according to pilot acceptance |
+
+The archive-only proof of concept is separate work; incorporate its existing findings. A lighter tenant is a deployment configuration, not an assertion that shared databases or infrastructure can be safely partitioned without additional design. Tenant isolation, module registration interfaces, worker placement, packaging, supported profiles and default policy need explicit verification and team approval.
+
+## 5. Compatibility and migration
+
+Use per-resource feature flags and a verified conversion checkpoint. Keep legacy routes operational through adapters where supported; never make both legacy and file-based stores independently authoritative. Compare shadow reads for data, permissions, publication and discovery parity. Unknown historical provenance or ambiguous lineage remains explicit. Rollback preserves post-cutover user edits and existing citations. See [migration](metadata-migration.md) and [OpenAPI clients](openapi-clients.md).
+
+## 6. Architecture decisions and unresolved evidence
+
+| Decision | Current position |
+| --- | --- |
+| Storage protocol | Standard S3 operations via existing proxy; no new metadata write API for ordinary file editing. |
+| Concurrency | Conditional reads/writes with ETag and exact object revisions; verify backend behavior. ETags are not distributed locks. |
+| Events | Existing Celery and S3 routing; recover duplicate, delayed and missing notifications. |
+| Search storage | Embedded vs separate/hybrid documents remains benchmark-dependent. See [investigation](discovery-indexing-investigation.md). |
+| Publication | Frozen original snapshot, configurable policy for permitted edits and DOI issuance; preserve current baseline initially. |
+| Retention and protection | Dependence-aware retention safeguards; destructive purge policy and redundancy tiers remain open. Storage-class lifecycle policy is not a redundancy guarantee. |
+| API | Maintain existing consumers; introduce versioned OpenAPI and generated clients incrementally. |
+| Pilot | Generic-first sequencing recommended, not yet approved. See [roadmap](roadmap.md). |
+
+Quantify the remaining cost floor by configuration and measure current operating baselines before claiming savings. Assess domain isolation, reduced development-mode cost penalty and differentiated protection separately; all support [#6650](https://github.com/hydroshare/hydroshare/issues/6650).
