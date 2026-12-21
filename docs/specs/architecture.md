@@ -14,7 +14,8 @@ The existing 4.x system provides S3-backed storage, direct authorized file acces
 
 ```mermaid
 flowchart LR
-  C["Web UI and standard S3 clients"] --> A["Django identity, sharing and lifecycle"]
+  C["Web UI and standard S3 clients"] --> A["Django lifecycle / authorization baseline"]
+  K["Keycloak identity"] --> A
   A --> P["S3 authorization proxy"]
   C -->|"Scoped S3 reads and writes"| P
   P --> O[("Object storage: data, user JSON, protected metadata")]
@@ -36,11 +37,11 @@ flowchart LR
   Q --> C
 ```
 
-Arrows are logical data/control paths. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
+Arrows are logical data/control paths. The diagram retains Django as the **authorization baseline**, not the selected final provider. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
 
 | Boundary | Authoritative responsibility |
 | --- | --- |
-| Django and existing auth | Resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment, DOI orchestration. |
+| Keycloak identity and Django baseline authorization | Existing identity integration plus resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment and DOI orchestration. A future authorization provider remains under investigation. |
 | S3 proxy | Current rights, short-lived scoped access, schema and field-diff validation for authored JSON, optimistic concurrency and protected namespaces. |
 | S3-compatible object storage | Data files, authored metadata, protected system and extracted input revisions, immutable manifests, canonical JSON-LD and retained publication dependencies. |
 | Schema and policy registry | Immutable revisions, active tenant/type bindings, reader/transform versions and validated policy rules. |
@@ -78,6 +79,7 @@ Use per-resource feature flags and a verified conversion checkpoint. Keep legacy
 | Storage protocol | Standard S3 operations via existing proxy; no new metadata write API for ordinary file editing. |
 | Concurrency | Conditional reads/writes with ETag and exact object revisions; verify backend behavior. ETags are not distributed locks. |
 | Events | Existing Celery and S3 routing; recover duplicate, delayed and missing notifications. |
+| Resource authorization provider | [Keycloak mapping investigation](keycloak-access-control-investigation.md) is an early gate. Compare native and hybrid approaches, retain Django baseline until measured parity and approval. |
 | Search storage | Embedded vs separate/hybrid documents remains benchmark-dependent. See [investigation](discovery-indexing-investigation.md). |
 | Publication | Frozen original snapshot, configurable policy for permitted edits and DOI issuance; preserve current baseline initially. |
 | Retention and protection | Dependence-aware retention safeguards; destructive purge policy and redundancy tiers remain open. Storage-class lifecycle policy is not a redundancy guarantee. |
