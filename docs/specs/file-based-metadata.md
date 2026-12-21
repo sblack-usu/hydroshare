@@ -36,6 +36,12 @@ The design assumes the 4.x S3-oriented architecture. Reuse the components alread
 
 Existing application and storage migrations are historical investments, not new work in this estimate. The remaining design targets current interfaces. Refer to [metadata access policy](metadata-access-policy.md), [processing](metadata-processing.md) and [migration](metadata-migration.md) for their respective boundaries. Existing behavior alone does not establish correctness of the new generation, authorization or retention contracts.
 
+## Additional architectural investigation: resource authorization
+
+[Mapping hs_access_control to Keycloak](keycloak-access-control-investigation.md) is an early, separately sized investigation. Existing Keycloak/OIDC identity does not by itself replace Django's resource sharing and membership graph or HSAuth's direct access-control SQL. Compare current Django-backed authorization, Keycloak group/identity integration, native Keycloak Authorization Services, and a hybrid approach if necessary. Verify action parity, bulk permission listings, revocation and cost at representative scale before deciding on an authorization authority.
+
+Provisional investigation effort: **7–12 engineer-days**, outside the eight-work-package subtotal of 62–108. Production implementation and grant migration are not estimated. Review overlaps with the existing access-policy package before summing. Run alongside schema and proxy feasibility; preserve current authorization as the baseline until a provider decision is approved.
+
 ## Shared terminology and dependencies
 
 A series groups resource versions. Each version can have many metadata generations. A generation pins input revisions and schema and policy versions. A file manifest freezes a version's inventory. A generation manifest describes one metadata result. The stable current pointer selects the last verified result. Publishing a resource freezes its original snapshot. Promoting a metadata generation does not publish a resource or mint a DOI.
@@ -59,7 +65,7 @@ The file-based metadata design package is one component of [issue #6650](https:/
 | Reduce development-mode cost penalty | Reuse Cloud Run-compatible application, S3 and Celery components; eliminate avoidable database metadata work where parity allows. | Measure current production and development environment baselines after infrastructure migration, including fixed service floors and cost under representative load. Separate completed infrastructure changes from future code savings. |
 | Right-size redundancy to data value | Explicit publication snapshots, immutable generations and dependency-aware retention identify what must survive. | Design and cost protection classes separately from access frequency and logical retention. Storage-class lifecycle/Autoclass savings do not by themselves demonstrate different redundancy or recoverability guarantees. Use the completed archive-only investigation as input rather than repeat it. |
 
-The [Discovery indexing investigation](discovery-indexing-investigation.md) still needs representative data and benchmark execution. Proxy capability tests, migration sampling and a generated-client pilot refine these estimates.
+The [Keycloak access-control investigation](keycloak-access-control-investigation.md) needs a synthetic sandbox, permission parity fixtures and a measured decision before any change of authority. The [Discovery indexing investigation](discovery-indexing-investigation.md) still needs representative data and benchmark execution. Proxy capability tests, migration sampling and a generated-client pilot refine these estimates.
 
 The eight-work-package subtotal is **not** an estimate for a complete lighter tenant. Separately size the landing-page implementation, content-type extraction/UI changes, Discovery implementation and benchmark, migration execution, and remaining domain modularization and deployment/redundancy work. Account for overlap with the eight existing packages before summing. Advanced versioning, publication/DOI changes and the new API may be staged after an initial repository pilot if stakeholders accept existing behavior for that pilot; scope and sequencing are open.
 
