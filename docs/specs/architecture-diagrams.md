@@ -1,6 +1,6 @@
 # HydroShare architecture diagrams
 
-Proposed logical views, not production topology. See [architecture overview](architecture.md) and [roadmap](roadmap.md). Mermaid diagrams are version-controlled as text so they can be reviewed and maintained with the specifications. Nodes named as functions do not require independently deployed services.
+Proposed logical views, not production topology. Authorization diagrams show the existing Django authorization baseline; [Keycloak authorization-provider candidates](keycloak-access-control-investigation.md#4-alternatives-and-proof-of-concept) are documented separately and are not yet selected. See [architecture overview](architecture.md) and [roadmap](roadmap.md). Mermaid diagrams are version-controlled as text so they can be reviewed and maintained with the specifications. Nodes named as functions do not require independently deployed services.
 
 ## 1. Existing foundation and target delta
 
@@ -13,7 +13,8 @@ flowchart TB
     D --> E["Atlas Discover synchronization"]
   end
   subgraph TARGET["Proposed extensions"]
-    F["Django identity, sharing and lifecycle"] --> G["Proxy: scoped access, field policy, conditional writes"]
+    F["Django lifecycle / authorization baseline"]
+    KC["Keycloak identity"] --> F --> G["Proxy: scoped access, field policy, conditional writes"]
     G --> H["File-based authored metadata and content"]
     H --> I["Generic processing and optional extractors"]
     I --> J["Coherent generations, provenance and manifests"]
@@ -31,7 +32,7 @@ The earlier architecture already supports sidecars and event-based updates; the 
 sequenceDiagram
   actor Editor
   participant UI as Landing page
-  participant Auth as Django / auth
+  participant Auth as Authorization boundary (Django baseline)
   participant Proxy as S3 proxy
   participant Store as Object storage
   participant Q as Celery event path
