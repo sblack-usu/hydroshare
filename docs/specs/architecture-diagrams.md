@@ -229,3 +229,25 @@ flowchart LR
 ```
 
 This is a candidate separation for design and packaging verification. A generic tenant is intended to operate without loading disabled scientific dependencies. The interface and worker deployment remain to be specified.
+
+## 11. Shared resource JSON-LD cache
+
+```mermaid
+flowchart TD
+  Q["Discovery query"] --> A["Atlas: live search, ranking, facets and pagination"]
+  A -->|"Ordered resource IDs, revisions and match details"| D["Discovery"]
+  L["Resource landing page"] --> M["Resolve current S3 manifest"]
+  M --> R["Shared metadata reader"]
+  D --> R
+  R --> V{"Authorized and revision verified?"}
+  V -->|"No"| F["Fail closed for affected data"]
+  V -->|"Yes"| C{"Redis document hit?"}
+  C -->|"Hit"| J["Same verified public JSON-LD"]
+  C -->|"Miss / disabled"| S["Authorized S3 generation read"]
+  S -->|"Populate if enabled"| K["Redis resource document cache"]
+  S --> J
+  J --> D
+  J --> L
+```
+
+Atlas runs every search. Only the resource JSON-LD document is cached, shared by both consumers for the same authorized generation. Query-specific details stay live, and Redis is not an authority for generation selection or access. See [shared caching](caching.md).
