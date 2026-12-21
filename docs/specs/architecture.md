@@ -34,6 +34,7 @@ flowchart LR
   C --> Q["Discovery API"]
   A --> Q
   D --> Q
+  Q <-->|"Optional query cache"| R[("Redis cache")]
   Q --> C
 ```
 
@@ -87,3 +88,7 @@ Use per-resource feature flags and a verified conversion checkpoint. Keep legacy
 | Pilot | Generic-first sequencing recommended, not yet approved. See [roadmap](roadmap.md). |
 
 Quantify the remaining cost floor by configuration and measure current operating baselines before claiming savings. Assess domain isolation, reduced development-mode cost penalty and differentiated protection separately; all support [#6650](https://github.com/hydroshare/hydroshare/issues/6650).
+
+## 7. Optional shared caching
+
+See [caching specification](caching.md). Discovery pilots anonymous public query ID/facet caching with live Atlas hydration and current visibility checks. A reusable Python library provides optional Redis access; services own invalidation. Reuse Celery Redis only after broker isolation is demonstrated. Cache failure bypasses to authoritative sources; no new required service.
