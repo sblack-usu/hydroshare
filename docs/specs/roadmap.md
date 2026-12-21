@@ -23,6 +23,8 @@ flowchart TD
   G --> J["Enhanced versioning, publication and retention"]
   G --> K["New OpenAPI clients"]
   A --> L["Parallel: Atlas benchmark, modularization and cost baseline"]
+  A --> KC["Keycloak access-control investigation"]
+  KC -->|"Provider decision before provider-specific work"| F
   L --> F
 ```
 
@@ -30,7 +32,7 @@ Stage numbers express dependencies, not dates. Work after the pilot gate can pro
 
 | Stage | Deliverable | Exit evidence |
 | --- | --- | --- |
-| 0. Baseline and feasibility | Confirm deployed proxy support, ETags and immutable object revisions; inspect event and broker paths; sample legacy resources and Atlas candidates; agree pilot scope. | Capability matrix, baseline performance/cost inputs, representative sample and stakeholder priorities. |
+| 0. Baseline and feasibility | Confirm deployed proxy support, ETags and immutable object revisions; inspect event and broker paths; sample legacy resources and Atlas candidates; start [Keycloak access-control investigation](keycloak-access-control-investigation.md); agree pilot scope. | Capability matrix, baseline performance/cost inputs, representative sample and stakeholder priorities. |
 | 1. Foundation contracts | [Schema registry](schema-registry.md), [access policy](metadata-access-policy.md), generation format and ownership, generic module boundaries. | Immutable version/schema references, fail-closed validation, two-editor conflict and permission-revocation tests. |
 | 2. Thin end-to-end slice | [Metadata generation and provenance](metadata-generations.md) + [processing and recovery](metadata-processing.md) for one resource and one optional extractor. | S3 conditional edit, deterministic merge, last-good generation, coherent promotion, idempotent search sync and recovery. |
 | 3. Generic repository | [Landing page](resource-landing-page.md), standard file access, generic inventory, schema-based editing and basic Discovery; verify generic-only packaging. | Generic tenant renders and edits without disabled domain dependencies; access parity and existing client behavior validated. |
@@ -38,6 +40,8 @@ Stage numbers express dependencies, not dates. Work after the pilot gate can pro
 | 5. Expanded functionality | Rich content-type and associated file search, [scientific Discovery](discovery-content-metadata.md), [versioning/publication](resource-versioning.md), [retention](metadata-retention.md), [OpenAPI clients](openapi-clients.md). | Search benchmark and query semantics; publication snapshot/dependency correctness; compatibility contract and generated-client tests. |
 
 A minimum retention and publication safety mechanism is required whenever immutable generations or published resources are used, even if advanced lifecycle features are staged later. No automatic destructive cleanup for entire working versions or new DOI policy is implied by the roadmap.
+
+The Keycloak investigation can run in parallel with provider-neutral schema and access-contract work. Complete its recommendation before committing to a provider-specific implementation or migration; keep Django authority as baseline meanwhile.
 
 ## Work package effort (already estimated)
 
@@ -55,6 +59,10 @@ A minimum retention and publication safety mechanism is required whenever immuta
 
 The subtotal is inherited from the [implementation plan](file-based-metadata.md). It is not a duration or a full modernization estimate. It includes focused tests/documentation, assumes existing foundations, and is not a measured velocity. Do not add overlapping lifecycle-only estimates. Split each package into pilot-required and later tasks after pilot scope is agreed.
 
+### Separately sized architectural investigation
+
+[Mapping hs_access_control to Keycloak](keycloak-access-control-investigation.md): **7–12 engineer-days** to map current semantics, prototype native resource/scope policies, test parity/revocation/scale, compare alternatives and recommend an authority. Outside the subtotal; review overlap with the access-policy package. Production implementation and migration are unestimated.
+
 ### Unestimated work and evidence to collect before a full LOE
 
 | Work not covered end to end by the subtotal | Sizing input |
@@ -62,6 +70,7 @@ The subtotal is inherited from the [implementation plan](file-based-metadata.md)
 | Landing page UI replacement and content-type interactions | Existing component inventory; prototype form rendering; list/detail parity cases. |
 | HS Extract content-type expansion and generic/domain module separation | Dependency/import graph, image size, extraction throughput and representative formats. |
 | Actual Discovery implementation and Atlas benchmarks | BSON size distributions, index scale/latency/cost, same-child filters and unique-resource pagination. |
+| Authorization provider implementation and grant migration (if approved) | Keycloak mapping results, semantic parity and scale benchmarks, rollout and rollback strategy. |
 | Bulk migration execution and rollout operations | Resource count and complexity distribution, shadow comparison rate, exception review effort. |
 | Deployment profiles and development-mode cost overhead | Representative current usage, minimum service footprint, shared allocations and measurable configuration deltas. |
 | Tiered protection/redundancy | Data classification, recovery requirements, restore tests, cost model, archive-only findings. |
@@ -71,6 +80,7 @@ No aggregate LOE until the unestimated scope and overlaps are reviewed. The eigh
 
 ## Architecture checkpoint and decision gates
 
+- Authorization authority: approve a provider-neutral action contract and select a provider only after [Keycloak investigation](keycloak-access-control-investigation.md) proves parity, scalability, revocation safety and cost tradeoffs.
 - Domain isolation: demonstrate generic metadata processing without optional scientific packages/workers; prove enabled modules still work.
 - Development-mode penalty: compare production and development in a recent representative billing window; separate fixed shared services from usage, and historical savings from future projections.
 - Redundancy: compare protection levels for published, private and scratch/dormant data by explicit durability/recovery objectives. Autoclass/storage temperature and logical retention alone do not establish redundancy.
@@ -81,5 +91,5 @@ No aggregate LOE until the unestimated scope and overlaps are reviewed. The eigh
 
 1. Confirm what must be present in the lighter-tenant pilot, including whether advanced publication/versioning and new clients are prerequisites.
 2. Establish current cost and operational baseline; use archive-only assessment findings already prepared.
-3. Run proxy capability tests and [Discovery indexing investigation](discovery-indexing-investigation.md); verify the benchmark command against representative data without modifying production.
+3. Run the [Keycloak access-control investigation](keycloak-access-control-investigation.md), proxy capability tests and [Discovery indexing investigation](discovery-indexing-investigation.md); verify the benchmark command against representative data without modifying production.
 4. Size unestimated work and assemble a dependency-aware checkpoint LOE with the team.
