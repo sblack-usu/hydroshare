@@ -34,7 +34,12 @@ flowchart LR
   C --> Q["Discovery API"]
   A --> Q
   D --> Q
-  Q <-->|"Optional query cache"| R[("Redis cache")]
+  Q -->|"Authorized resource IDs and revisions"| MR["Shared JSON-LD reader"]
+  C --> LP["Resource landing page"]
+  LP --> MR
+  A --> MR
+  MR <-->|"Resource documents"| R[("Optional Redis document cache")]
+  MR -->|"Cache miss / bypass"| P
   Q --> C
 ```
 
@@ -47,7 +52,8 @@ Arrows are logical data/control paths. The diagram retains Django as the **autho
 | S3-compatible object storage | Data files, authored metadata, protected system and extracted input revisions, immutable manifests, canonical JSON-LD and retained publication dependencies. |
 | Schema and policy registry | Immutable revisions, active tenant/type bindings, reader/transform versions and validated policy rules. |
 | HS Extract / Celery | Generic inventory, optional extraction, validation, precedence, provenance, batching, generation promotion, recovery and status. |
-| Discover / Atlas | Derived authorized searchable representation of the latest eligible resource version and successful generation. |
+| Discover / Atlas | Derived authorized searchable representation of the latest eligible resource version and successful generation; executes every query. |
+| Shared JSON-LD reader / optional Redis | Non-authoritative cache of the same verified resource document used by Discovery and landing pages; authorized S3 read on miss. |
 
 ## 3. End-to-end data contract
 
@@ -91,4 +97,4 @@ Quantify the remaining cost floor by configuration and measure current operating
 
 ## 7. Optional shared caching
 
-See [caching specification](caching.md). Discovery pilots anonymous public query ID/facet caching with live Atlas hydration and current visibility checks. A reusable Python library provides optional Redis access; services own invalidation. Reuse Celery Redis only after broker isolation is demonstrated. Cache failure bypasses to authoritative sources; no new required service.
+See [caching specification](caching.md). Atlas executes every Discovery query and returns ordered IDs, generation/policy references and live query-specific details. Discovery and the landing page share one optional Redis cache of the same authorized resource JSON-LD generation, populated through the existing S3 read path on misses. A reusable Python library provides Redis access; services own invalidation and check current authorization. Generation- and policy-aware keys prevent mixing revisions, and cache hits do not confer access. Reuse Celery Redis only after broker isolation is demonstrated. Cache failure bypasses to authoritative sources; no new required service. No query-result caching in the initial design.
