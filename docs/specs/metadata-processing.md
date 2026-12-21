@@ -16,7 +16,11 @@ Turn a burst of file changes into a coherent [metadata generation](metadata-gene
 
 On failure retain the last successful output and mark it stale. Show editors pending, failed or complete status with safe diagnostics. Retry transient failures with bounded backoff. Park invalid input for correction. Retry indexing independently of extraction. Reconcile pending batches, expired claims and unacknowledged updates every five minutes by default. Run bounded inventory scans separately to catch missing notifications. Avoid a new distributed lock service.
 
-Track oldest pending age, retries, failed batches, reconciliation repairs and Discovery lag. Link diagnostics by resource, batch and generation IDs. Verify Celery scheduler and broker recovery in the deployment environment.
+Maintain per-resource stage status for extraction, validation, merge/promotion and indexing separately. Record input or generation ID, state, last attempt, last success, attempt count and safe error code. Indexing failure does not invalidate successful extraction or merged output. Retain detailed diagnostics for authorized operators; editors see only safe resource-specific status.
+
+Provide permission-checked administrative inspection and stage-specific retries targeting a recorded input revision or generation. Reuse valid preceding outputs, and revalidate whether the target is still current before any promotion or index update. Retrying a superseded generation must not regress the current pointer or search state. Audit actor, resource, stage, target revision, reason and outcome. Bound automatic attempts with configurable exponential backoff; park persistent failures for operator action.
+
+Track oldest pending age, per-stage failures and retries, stuck claims, reconciliation repairs and Discovery lag. Provide dashboards and configurable alerts for exceeded processing age, repeated failures and indexing lag; link alerts to resource, stage, batch and generation diagnostics. Verify Celery scheduler and broker recovery in the deployment environment. Follow [dependency-safe cleanup](metadata-retention.md) for failed outputs and expired claims.
 
 ## Acceptance
 
@@ -24,3 +28,6 @@ Track oldest pending age, retries, failed batches, reconciliation repairs and Di
 - Crash before promotion and after promotion but before notification. Recovery keeps one current result and one logical index update.
 - Change a file during extraction. A follow-up batch processes it. An expired worker cannot overwrite a newer result.
 - Drop an event entirely and confirm inventory reconciliation repairs it. A failed merge never replaces a valid generation.
+
+- Fail indexing after a successful merge; retry indexing alone with the same generation. The other stages do not rerun and search does not regress.
+- An authorized operator can inspect and retry a recorded stage; an unauthorized user cannot. Stuck stages and repeated failures trigger alerts linked to the relevant resource and stage.
