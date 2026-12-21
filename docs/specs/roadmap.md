@@ -96,4 +96,4 @@ No aggregate LOE until the unestimated scope and overlaps are reviewed. The eigh
 
 ## Optional caching pilot
 
-Run the [caching investigation and pilot](caching.md) alongside Discovery benchmarking after the public query and visibility contracts are established. Verify broker isolation, correctness, revocation and measurable latency/load benefits before enabling. This is optional and not a pilot prerequisite; effort is outside the existing subtotal and remains unestimated.
+Run the [shared resource JSON-LD caching investigation and pilot](caching.md) alongside Discovery and landing-page read-path work. Atlas executes every search; both consumers share verified, authorized resource documents from the same optional Redis namespace. Benchmark full-document search versus ID-based search and S3-backed document hydration, including cross-consumer cache reuse. Verify broker isolation, generation and permission freshness, and measurable latency/load benefits before enabling. This is optional and not a pilot prerequisite; effort is outside the existing subtotal and remains unestimated.
