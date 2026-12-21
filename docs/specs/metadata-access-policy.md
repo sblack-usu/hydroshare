@@ -2,7 +2,7 @@
 
 ## Authority
 
-Django resolves current tenant, resource access, group membership, role and publication state. Centrally managed, immutable JSON policy revisions narrow that authority. Resources reference policy IDs. Tenant defaults bound resource overrides. Deny by default, with any applicable explicit deny taking precedence. Only authorized administrators can activate a validated revision. Retain prior policy revisions for audit.
+The current design baseline uses Django to resolve current tenant, resource access, group membership, role and publication state. Keycloak already provides identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates whether resource-sharing decisions can move to Keycloak or a hybrid provider. This is not a commitment to retain Django as the final authorization authority. Keep the logical action and field-policy contract independent of the selected access-decision provider. Repository lifecycle and protected namespace enforcement remain mandatory. Centrally managed, immutable JSON policy revisions narrow that authority. Resources reference policy IDs. Tenant defaults bound resource overrides. Deny by default, with any applicable explicit deny taking precedence. Only authorized administrators can activate a validated revision. Retain prior policy revisions for audit.
 
 ## Proposed policy contract
 
