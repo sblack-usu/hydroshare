@@ -1,0 +1,230 @@
+# HydroShare architecture diagrams
+
+Proposed logical views, not production topology. See [architecture overview](architecture.md) and [roadmap](roadmap.md). Mermaid diagrams are version-controlled as text so they can be reviewed and maintained with the specifications. Nodes named as functions do not require independently deployed services.
+
+## 1. Existing foundation and target delta
+
+```mermaid
+flowchart TB
+  subgraph NOW["4.x foundation (simplified)"]
+    A["Django metadata and resource lifecycle"] --> B["S3 proxy / object storage"]
+    B --> C["Celery / HS Extract"]
+    C --> D["JSON-LD sidecars"]
+    D --> E["Atlas Discover synchronization"]
+  end
+  subgraph TARGET["Proposed extensions"]
+    F["Django identity, sharing and lifecycle"] --> G["Proxy: scoped access, field policy, conditional writes"]
+    G --> H["File-based authored metadata and content"]
+    H --> I["Generic processing and optional extractors"]
+    I --> J["Coherent generations, provenance and manifests"]
+    J --> K["Schema-based landing page"]
+    J --> L["Revision-aware Atlas Discovery"]
+  end
+  NOW -->|"Incremental migration, reuse infrastructure"| TARGET
+```
+
+The earlier architecture already supports sidecars and event-based updates; the target makes authored JSON authoritative for migrated resources. See [implementation plan](file-based-metadata.md).
+
+## 2. Authorized metadata read and edit
+
+```mermaid
+sequenceDiagram
+  actor Editor
+  participant UI as Landing page
+  participant Auth as Django / auth
+  participant Proxy as S3 proxy
+  participant Store as Object storage
+  participant Q as Celery event path
+  Editor->>UI: Open resource and edit
+  UI->>Auth: Request short-lived scoped access
+  Auth-->>UI: Grant for permitted paths / actions
+  UI->>Proxy: GET schema, current authored JSON and ETag
+  Proxy->>Auth: Resolve current access and policy
+  Proxy->>Store: Read authorized objects
+  Store-->>UI: JSON and ETag (via proxy)
+  UI->>UI: Render schema, validate pending edits
+  UI->>Proxy: PUT user JSON with If-Match
+  Proxy->>Auth: Recheck rights and publication state
+  Proxy->>Proxy: Verify field diff, schema and policy
+  alt Allowed and matching revision
+    Proxy->>Store: Conditional write
+    Store-->>Proxy: New revision
+    Proxy-->>UI: Success and ETag
+    Proxy->>Q: Committed mutation event
+  else Denied or invalid
+    Proxy-->>UI: Authorization or validation error
+  else Stale ETag
+    Proxy-->>UI: Precondition failed
+    UI->>UI: Retain unsaved edits for reconciliation
+  end
+```
+
+First writes use If-None-Match: *. An ordinary S3 client uses the same proxy checks. Validate at processing time independently. See [access](metadata-access-policy.md) and [landing page](resource-landing-page.md).
+
+## 3. Metadata composition and provenance
+
+```mermaid
+flowchart TD
+  U["Authored JSON: user values and suppressions"] --> V["Validate declared schema versions"]
+  S["Protected system metadata"] --> V
+  E["Extracted metadata for exact data revisions"] --> V
+  X["Other authorized sources, if enabled"] --> V
+  R["Schema registry and pinned merge policy"] --> V
+  V --> M["Merge resource and content-type metadata"]
+  M --> P["Value-level protected provenance"]
+  M --> J["Canonical schema.org JSON-LD"]
+  M --> F["File inventory and content summaries"]
+  P --> G["Immutable generation manifest"]
+  J --> G
+  F --> G
+  G --> C["Verify and conditionally advance current pointer"]
+  C --> A["Authorized audience projection"]
+  C --> D["Authorized search projection"]
+```
+
+Editable scalars favor explicit user values until reset; protected fields are system-authoritative. Lists use field-specific identities/normalization and retain source derivations. No sensitive provenance in public projections. See [generations](metadata-generations.md) and [schema registry](schema-registry.md).
+
+## 4. Batched event pipeline and recovery
+
+```mermaid
+flowchart TD
+  S["S3 mutation or approved policy/schema change"] --> P["Persist pending revision and affected paths"]
+  P --> B["Coalesce: 10 s quiet or 60 s max by default"]
+  B --> C["Worker claims batch with recoverable lease"]
+  C --> R["Resolve current objects, exact input revisions"]
+  R --> E["Extract only required changes; reuse valid facts"]
+  E --> V["Validate and merge"]
+  V --> J["Write immutable outputs and manifest"]
+  J --> K{"Complete and current?"}
+  K -->|"Yes"| M["Conditional pointer promotion"]
+  K -->|"No"| L["Prior generation remains current"]
+  M --> I["Emit logical Discovery update"]
+  I --> D["Index current authorized generation"]
+  L --> T["Retry eligible stage or flag review"]
+  T --> P
+  H["Scheduled reconciliation"] --> P
+  H --> I
+  P -->|"New arrivals during claim"| N["Next pending batch"]
+  N --> B
+```
+
+The maximum wait bounds initiation, not completion. Reconciliation finds interrupted work and missed events. Indexing failure does not invalidate the merged generation. See [processing](metadata-processing.md).
+
+## 5. Resource and scientific content relationships
+
+```mermaid
+flowchart TB
+  R["Resource version"] --> I["File inventory"]
+  R --> C1["Content type A: automatic"]
+  R --> C2["Content type B: manual"]
+  I --> F1["data/a.nc"]
+  I --> F2["data/b.csv"]
+  I --> F3["data/readme.txt"]
+  C1 -->|"Member"| F1
+  C2 -->|"Member"| F1
+  C2 -->|"Member"| F2
+  C1 --> M1["Merged metadata and protected provenance"]
+  C2 --> M2["Merged metadata and protected provenance"]
+```
+
+A file can belong to several content types; ordinary inventory includes nonmembers and unsupported formats. Removing a type does not remove data. A replacement at the same relative path retains logical file identity. S3 copy/delete may change identity; carry authored values only when trustworthy source information exists, never infer manual membership. See [HS Extract](hs-extract.md).
+
+## 6. Discovery projection and search
+
+```mermaid
+flowchart TD
+  A["Current generation manifest"] --> B["Validate generation and effective access-policy revision"]
+  P["Access / discoverability change"] --> B
+  B --> C{"Eligible for indexed projection?"}
+  C -->|"No"| R["Remove or invalidate"]
+  C -->|"Yes"| D["Latest eligible resource version per series"]
+  D --> E["Resource fields, successful content metadata, ordinary file inventory"]
+  E --> L["Atlas projection: layout to be benchmarked"]
+  Q["Query: resource, scientific and file predicates"] --> L
+  L --> M["Match same content type and same associated file"]
+  M --> S["Enforce current authorization; deduplicate series"]
+  S --> H["Resource results, matched details and safe facets"]
+```
+
+Candidate storage layouts include embedded, separate collections/documents and hybrid. This figure describes query semantics, not a selected physical schema. New scientific/file indexing is public-resource-only; preserve existing resource-level Discovery behavior. See [Discovery](discovery-content-metadata.md) and [benchmark investigation](discovery-indexing-investigation.md).
+
+## 7. Resource versions, file snapshots and metadata generations
+
+```mermaid
+flowchart TD
+  S["Stable resource series identity"] --> V1["Published version 1 / DOI 1"]
+  S --> V2["Version 2 draft"]
+  V2 -->|"Predecessor"| V1
+  V1 --> F1["Frozen publication manifest: exact file revisions"]
+  V1 --> G1["Original published metadata generation"]
+  V1 --> G2["Later permitted correction / regeneration"]
+  G2 -->|"Prior generation"| G1
+  V2 --> F2["Creation manifest"]
+  V2 --> G3["Current working generation"]
+  V2 -->|"Formal publication"| V2P["Published version 2 / DOI 2 under baseline policy"]
+  V2P --> F3["New frozen publication manifest"]
+  V2P --> G4["Pinned original published generation"]
+```
+
+The draft and published version 2 nodes depict a state transition of the same version, not an additional resource. Publication creates a frozen snapshot under the baseline policy; edits or regenerations do not issue DOIs. Current accessible metadata may advance without overwriting the original. A private successor cannot hide the previous discoverable version. See [resource versioning](resource-versioning.md).
+
+## 8. Migration and rollback
+
+```mermaid
+flowchart TD
+  A["Legacy DB metadata, files and version relations"] --> B["Inventory and capture source revisions"]
+  B --> C["Convert to authored / trusted system JSON"]
+  C --> D["Generate and validate shadow metadata"]
+  D --> E{"Parity and current source revision verified?"}
+  E -->|"No"| R["Flag ambiguity or retry; legacy remains authoritative"]
+  R --> B
+  E -->|"Yes"| F["Enable file-based reads by cohort"]
+  F --> G["Verify permissions, citations, values and Discovery"]
+  G --> H{"Ready to switch writes?"}
+  H -->|"No"| F
+  H -->|"Yes"| I["Activate single authoritative file-based write path"]
+  I --> J["Legacy clients through adapters; new clients through contract"]
+  I --> K["Rollback: stop new writes, reconcile, use compatible reads"]
+  K --> L["Preserve all new authored revisions and publications"]
+```
+
+Do not guess ambiguous historical lineage or provenance. Rollback cannot discard accepted edits or reverse a publication. See [migration](metadata-migration.md).
+
+## 9. Retention and dependency protection
+
+```mermaid
+flowchart TD
+  A["Expired intermediate or abandoned output candidate"] --> B["Plan exact object revision and reason"]
+  B --> C{"Referenced by current, published or protected manifest?"}
+  C -->|"Yes or unknown"| Z["Keep object; record blocking reason"]
+  C -->|"No"| D{"Hold, active worker or pending publication?"}
+  D -->|"Yes or uncertain"| Z
+  D -->|"No"| E{"Allowed cleanup class and grace period?"}
+  E -->|"No"| Z
+  E -->|"Yes"| F["Reviewable plan / dry run"]
+  F --> G["Recheck references, revision and policy at execution"]
+  G --> H{"Still safe and exact-generation deletion supported?"}
+  H -->|"No"| Z
+  H -->|"Yes"| I["Delete eligible revision; audit outcome"]
+```
+
+Published snapshots and every successful published generation are retained with dependencies. Draft resources and authored inputs are not automatically expired. Permanent purge and restore policy remain open. See [retention](metadata-retention.md).
+
+## 10. Candidate domain module boundary
+
+```mermaid
+flowchart LR
+  T["Tenant configuration and enabled modules"] --> S["Schema / policy bindings"]
+  T --> G["Generic repository core"]
+  S --> G
+  G --> A["Identity, sharing, file inventory, metadata and basic search"]
+  G --> X["Optional extractor interface (proposed)"]
+  T --> X
+  X --> H["Hydrology / geospatial module"]
+  X --> N["Other scientific module"]
+  H --> M["Versioned extracted facts"]
+  N --> M
+  M --> G
+```
+
+This is a candidate separation for design and packaging verification. A generic tenant is intended to operate without loading disabled scientific dependencies. The interface and worker deployment remain to be specified.
