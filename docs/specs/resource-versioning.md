@@ -17,9 +17,9 @@ Copy and merge create independent series and histories with structured links to 
 
 [Discover](discovery-content-metadata.md) returns one result per series, using the latest discoverable version. Select the eligible version before matching search fields. A private draft cannot hide its predecessor or leak through search, facets or series history. Recompute on visibility changes. Direct links retain version identity and enforce that version's permissions.
 
-Separate DOI issuance from saves, extraction and version creation. Start with HydroShare's existing formal publication behavior. Record the tenant policy version and DOI target at publication. Support later policy changes without redirecting previous citations. The series page lists permitted versions. It is distinct from an individual version citation.
+Separate DOI issuance from saves, extraction and version creation. Start with HydroShare's existing formal publication behavior: request a new DOI for each formally published resource version under the baseline policy. A metadata save or derived regeneration is not a publication. Record the tenant policy version and DOI target at publication. Support later policy changes without redirecting previous citations. The series page lists permitted versions. It is distinct from an individual version citation.
 
-The original snapshot stays frozen. [Permitted corrections](metadata-access-policy.md) append revisions and update the current view. Reprocessing never edits the original authored input. Preserve every successful published generation.
+The original snapshot stays frozen. [Permitted corrections](metadata-access-policy.md) append revisions and update the current view. Reprocessing never edits the original authored input. Preserve every successful published generation and its dependencies under the [retention specification](metadata-retention.md).
 
 ## Acceptance
 
