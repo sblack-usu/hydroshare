@@ -93,3 +93,7 @@ No aggregate LOE until the unestimated scope and overlaps are reviewed. The eigh
 2. Establish current cost and operational baseline; use archive-only assessment findings already prepared.
 3. Run the [Keycloak access-control investigation](keycloak-access-control-investigation.md), proxy capability tests and [Discovery indexing investigation](discovery-indexing-investigation.md); verify the benchmark command against representative data without modifying production.
 4. Size unestimated work and assemble a dependency-aware checkpoint LOE with the team.
+
+## Optional caching pilot
+
+Run the [caching investigation and pilot](caching.md) alongside Discovery benchmarking after the public query and visibility contracts are established. Verify broker isolation, correctness, revocation and measurable latency/load benefits before enabling. This is optional and not a pilot prerequisite; effort is outside the existing subtotal and remains unestimated.
