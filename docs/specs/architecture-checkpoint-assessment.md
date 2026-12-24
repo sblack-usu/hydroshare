@@ -60,11 +60,11 @@ Demonstrate resource creation with schema selection, uploads, configurable extra
 
 ## Existing work and reuse
 
-[Issue #6016](https://github.com/hydroshare/hydroshare/issues/6016) records S3 landing page view/edit, schema forms, authentication/access management, uploads, file browser and previews, with some items incomplete. Candidate branches: [dedicated landing page](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page), [metadata extraction](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-metadata-extraction), [squash rebase](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-squash-rebase). The architect confirmed Mario's dedicated landing-page branch. See source investigation below; runtime suitability remains unverified.
+[Issue #6016](https://github.com/hydroshare/hydroshare/issues/6016) records S3 landing page view/edit, schema forms, authentication/access management, uploads, file browser and previews, with some items incomplete. Candidate branches: [dedicated landing page](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page), [metadata extraction](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-metadata-extraction), [squash rebase](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-squash-rebase). The architect confirmed Mauriel's dedicated landing-page branch. See source investigation below; runtime suitability remains unverified.
 
 ## December 24 source investigation and decisions
 
-Mario Ramirez confirmed by the architect as the author of the [6016-dedicated-landing-page implementation](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page). Adopt it as the frontend starting point, subject to build/integration validation. Vue 3, Vuetify, JSON Forms, S3/Uppy and Leaflet are present; large landing/edit components embed HydroShare/schema.org assumptions and need configurable boundaries. The local cznet-vue-core dependency must be resolved for reproducible builds.
+Mauriel Ramirez confirmed by the architect as the author of the [6016-dedicated-landing-page implementation](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page). Adopt it as the frontend starting point, subject to build/integration validation. Vue 3, Vuetify, JSON Forms, S3/Uppy and Leaflet are present; large landing/edit components embed HydroShare/schema.org assumptions and need configurable boundaries. The local cznet-vue-core dependency must be resolved for reproducible builds.
 
 **Decision: no legacy Django aggregations in the fresh demonstration.** File-based content types replace grouping, scientific metadata, extraction and presentation. Do not modularize the old aggregation system for this demo. Generic-only images must omit scientific dependencies, not merely disable them.
 
@@ -76,7 +76,7 @@ Source evidence (branch inspection, not runtime validation):
 
 Implementation direction: create identity/permissions and schema-selected JSON; upload through authorized storage and trigger extraction; moves/deletes reconcile file groups without deleting unrelated files; copy authorized data and applicable authored metadata, regenerate derived/system metadata and record lineage; publish using configurable publisher and validation, immutable snapshot and existing publication guarantees. Retain Celery but replace legacy lifecycle tasks with idempotent file-based tasks. Full resource versioning and legacy migration remain separate.
 
-Validation gates: build Mario's frontend; boot generic-only Django and worker images without scientific packages or aggregation apps; prove permission parity and S3 access/revocation for private/discoverable/public/published resources; test copy/delete/move/publication and failure recovery; then enable hydrology package without core changes. Verify complete dependency graph, image sizes, cold starts and actual costs. No runtime tests or revised measured effort yet; prior estimates remain provisional.
+Validation gates: build Mauriel's frontend; boot generic-only Django and worker images without scientific packages or aggregation apps; prove permission parity and S3 access/revocation for private/discoverable/public/published resources; test copy/delete/move/publication and failure recovery; then enable hydrology package without core changes. Verify complete dependency graph, image sizes, cold starts and actual costs. No runtime tests or revised measured effort yet; prior estimates remain provisional.
 
 ## Preliminary engineering effort
 
