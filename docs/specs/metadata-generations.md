@@ -1,5 +1,11 @@
 # Metadata generations and value-level provenance
 
+## Current demonstration scope (December 24, 2026)
+
+Apply provenance and immutable generations to the fresh file-based resource identity, without legacy aggregation or full resource-series implementation. User descriptive fields override extracted values; protected system fields remain authoritative. Pin schema versions and preserve publication snapshot; canonical vocabulary configurable, schema.org default.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Outcome
 
 A researcher can determine why a value appears, correct it once, and reproduce the result after re-extraction. Apply the same rules at resource and content-type scope. Build on [HS Extract](hs-extract.md) and the [landing page](resource-landing-page.md).
