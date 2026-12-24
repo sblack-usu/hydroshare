@@ -2,6 +2,13 @@
 
 ## Current demonstration scope (December 24, 2026)
 
+Demo requires publication validation against configured schema, configurable publisher identity and immutable metadata snapshot with protected dependencies. Full resource series/versioning and legacy migration are later tracks; do not require legacy scientific metadata models. Preserve current access semantics.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
+
+## Current demonstration scope (December 24, 2026)
+
 Full resource series, draft chains and merge/version workflows are future scope. Demo retains stable identity, metadata revisions, configurable publication validation/publisher, immutable publication snapshot and existing publication guarantees. Copy creates independent resource with lineage and regenerates derived/system metadata.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
