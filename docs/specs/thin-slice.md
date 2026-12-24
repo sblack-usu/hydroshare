@@ -8,7 +8,7 @@ Prove the riskiest architectural boundaries with a small working vertical slice:
 
 ## Scope
 
-Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (proposed: GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Use Mariel's Vue/S3 frontend as the starting point, subject to a reproducible build.
+Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (proposed: GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Use Mauriel's Vue/S3 frontend as the starting point, subject to a reproducible build.
 
 ## Implementation
 
