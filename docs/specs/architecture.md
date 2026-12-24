@@ -8,6 +8,8 @@ Status: proposed design for [architecture checkpoint #6650](https://github.com/h
 
 The [checkpoint assessment and source investigation](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions) supersede conflicting pilot assumptions below. Fresh deployment, no legacy aggregation models or scientific dependencies in generic core; file-based content types replace aggregations. Adopt Mario's Vue/S3 frontend pending build. Retain Django authorization with a lightweight resource identity and provider-neutral contract; adapt S3 authorization SQL and replace legacy lifecycle tasks. PostgreSQL first; Keycloak, migration and full resource versioning are separate tracks. Existing migration sections describe future production adoption, not demo prerequisites.
 
+The demo uses exactly two profiles (general research and hydrology). File changes may be reflected in descriptive metadata after a short asynchronous processing delay; authorization must remain current. Demonstrate configurable Discovery without formal performance targets. Compare equivalent HydroShare deployments and the small-repository cost floor; document storage protection options without implementing new redundancy tiers. See [resolved evaluation scope](architecture-checkpoint-assessment.md#resolved-evaluation-scope-december-24).
+
 ## 1. Architectural intent
 
 Move resource and content-type descriptive metadata from database-managed structures to versioned, schema-governed JSON objects. Use the existing S3-compatible storage interface, authorization boundary, Celery event pipeline and Atlas Discovery. Separate generic repository functionality from scientific processing and presentation so a tenant need not deploy domain packages it does not use.
