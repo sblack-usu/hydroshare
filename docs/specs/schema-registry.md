@@ -1,5 +1,12 @@
 # Schema registry and evolution
 
+## Current demonstration scope (December 24, 2026)
+
+Use version-controlled deployment/package registration of resource and content-type JSON Schemas, default and per-resource schema selection, immutable schema versions and configurable canonical vocabulary (schema.org JSON-LD default). Generic profile must not install scientific dependencies. Administrative schema editor and legacy migration are later work.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
+
 ## Registry contract
 
 Store immutable JSON Schema documents and their dependencies in S3. A centrally managed catalog records schema ID, version, dialect, content type, audience where applicable, object reference, digest and supported reader or transformation versions. An active binding selects a version for each tenant, content type and purpose. Resolve the full reference set before activation. Retain historical definitions and readers while referenced.
