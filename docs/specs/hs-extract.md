@@ -2,6 +2,12 @@
 Status: Proposed design, 2026-12-13
 Companion: [Landing page](resource-landing-page.md), [Discovery](discovery-content-metadata.md).
 
+## Current demonstration scope (December 24, 2026)
+
+Replace eager scientific imports and hardcoded registry with configured package registration. Generic-only worker must start without scientific dependencies. Reuse existing GeoTIFF, shapefile, CSV time-series and NetCDF extraction where practical; validate format assumptions. File-based groups replace legacy aggregations, may overlap, and retain manual corrections. JSON Schema and configurable canonical vocabulary; schema.org JSON-LD default. Remote extractors are interface-only for demo.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Scope
 Generate validated file-based metadata for resources and scientific content types from S3 data and authored JSON. Support standard S3 clients, parallel extraction, recovery and consistent publication. No distributed lock service is required.
 
