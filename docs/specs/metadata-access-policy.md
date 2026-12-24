@@ -1,5 +1,11 @@
 # Metadata access and publication policy
 
+## Current demonstration scope (December 24, 2026)
+
+For the demo, Django remains authoritative for permissions around a lightweight resource identity; S3 authorization adapts its direct SQL behind a provider-neutral contract. Preserve user/group grants, quota, immutability and visibility semantics. Test current authorization across files, search, cache and derived previews; Keycloak migration is deferred.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Authority
 
 The current design baseline uses Django to resolve current tenant, resource access, group membership, role and publication state. Keycloak already provides identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates whether resource-sharing decisions can move to Keycloak or a hybrid provider. This is not a commitment to retain Django as the final authorization authority. Keep the logical action and field-policy contract independent of the selected access-decision provider. Repository lifecycle and protected namespace enforcement remain mandatory. Centrally managed, immutable JSON policy revisions narrow that authority. Resources reference policy IDs. Tenant defaults bound resource overrides. Deny by default, with any applicable explicit deny taking precedence. Only authorized administrators can activate a validated revision. Retain prior policy revisions for audit.
