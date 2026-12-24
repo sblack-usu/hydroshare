@@ -4,6 +4,12 @@ Review of the proposals linked from the [roadmap](roadmap.md) and [architecture 
 
 The package has useful foundations: it separates the existing system from the proposed changes, makes authorization and publication safety explicit, preserves legacy migration and rollback, and does not present the partial estimates as a complete LOE. The most important remaining work is to agree what decision the checkpoint must support, then supply the evidence and implementation contracts for that decision.
 
+## Current demonstration scope (December 24, 2026)
+
+Resolved: Mario's frontend, no legacy aggregations, lightweight resource identity with Django authorization and adapted S3 authorization, generic-only packaging, optional scientific plugins, migration and Keycloak deferred. Remaining evidence: builds, dependency graph, lifecycle/access parity, actual costs, archive-only findings and team review.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Checkpoint and pilot scope
 
 1. **Decision and audience.** The formal assessment is the priority, with the larger roadmap and designs supporting it. The architect reviews it first and shares it with Callie after approval. The [draft assessment](roadmap.md#draft-architecture-checkpoint-assessment) records the architect's provisional on-track judgment; the reasoning, supporting evidence and final recommendation remain for review. When is the decision needed, and who besides the architect and Callie must approve the assessment or pilot?
