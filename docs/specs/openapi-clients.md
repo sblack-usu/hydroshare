@@ -13,11 +13,11 @@ Production compatibility and generated clients are separate from the demo. Demo 
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
-## Scope
+## Future production scope
 
 Publish a new, smaller versioned OpenAPI contract alongside hsapi and hsapi2. Generate reference documentation and low-level clients from the same reviewed contract. Keep current integrations working through [compatibility adapters](metadata-migration.md). Preserve high-level Python workflows in hsclient.
 
-## Proposed first operation groups
+## Proposed production API operation groups
 
 | Group | Operations | Contract requirements |
 | --- | --- | --- |
