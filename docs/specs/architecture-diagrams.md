@@ -8,7 +8,7 @@ The following diagrams include future production migration/versioning views. For
 
 ```mermaid
 flowchart LR
-  V[Mario Vue frontend] --> A[Generic lifecycle and authorization]
+  V[Mauriel Vue frontend] --> A[Generic lifecycle and authorization]
   A --> P[PostgreSQL operational records]
   A --> S[S3 access boundary]
   V --> S
