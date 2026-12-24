@@ -7,7 +7,7 @@ The architectural demo scope is now agreed: fresh generic and hydrology profiles
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
 
-Review of the proposals linked from the [roadmap](roadmap.md) and [architecture overview](architecture.md), against [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650). This is a discussion record, not an approved architecture assessment. Questions below are intentionally unresolved.
+Review of the proposals linked from the [roadmap](roadmap.md) and [architecture overview](architecture.md), against [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650). This is a discussion record, not an approved architecture assessment. Historical questions below are retained for context; resolved demonstration decisions are recorded separately.
 
 The package has useful foundations: it separates the existing system from the proposed changes, makes authorization and publication safety explicit, preserves legacy migration and rollback, and does not present the partial estimates as a complete LOE. The most important remaining work is to agree what decision the checkpoint must support, then supply the evidence and implementation contracts for that decision.
 
@@ -20,8 +20,8 @@ See [checkpoint decisions and source evidence](architecture-checkpoint-assessmen
 ## 1. Checkpoint and pilot scope
 
 1. **Decision and audience.** The formal assessment is the priority, with the larger roadmap and designs supporting it. The architect reviews it first and shares it with Callie after approval. The [draft assessment](roadmap.md#draft-architecture-checkpoint-assessment) records the architect's provisional on-track judgment; the reasoning, supporting evidence and final recommendation remain for review. When is the decision needed, and who besides the architect and Callie must approve the assessment or pilot?
-2. **Pilot definition.** The pilot is undecided; the generic-first sequence is proposed, not accepted. Which tenant, users, workflows and data volumes define success? Which existing features and integrations must work, and can richer scientific search, new clients, or versioning enhancements follow the pilot? What is the smallest acceptable deployment and what outcomes or thresholds make it viable?
-3. **Scope boundaries.** File-based metadata, domain modularity, authorization, Discovery, UI, versioning and redundancy have different dependencies and could be delivered independently. Which are essential to the checkpoint or pilot, and which are longer-term options? In particular, must the Keycloak provider investigation reach a decision before the pilot gate, or only before provider-specific implementation? The roadmap currently depicts the former while retaining Django as the baseline.
+2. **Pilot definition.** The architectural demonstration is agreed: generic and hydrology profiles, fresh deployments, no production pilot commitment. Production pilot scope remains undecided. Which tenant, users, workflows and data volumes define success? Which existing features and integrations must work, and can richer scientific search, new clients, or versioning enhancements follow the pilot? What is the smallest acceptable deployment and what outcomes or thresholds make it viable?
+3. **Scope boundaries.** File-based metadata, domain modularity, authorization, Discovery, UI, versioning and redundancy have different dependencies and could be delivered independently. Which are essential to the checkpoint or pilot, and which are longer-term options? Keycloak authorization investigation is explicitly not a demonstration gate; a provider decision is needed only before provider-specific production adoption.
 
 ## 2. Cost, redundancy and effort
 
