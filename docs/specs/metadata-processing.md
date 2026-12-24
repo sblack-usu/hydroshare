@@ -6,6 +6,8 @@ Use generic Celery lifecycle and extraction tasks, not legacy aggregation tasks.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
+A short delay between a successful file operation and refreshed descriptive metadata is acceptable. Do not block uploads on extraction; promote only coherent generations. Existing scheduling defaults are configurable and do not guarantee completion latency. Authorization and revocation must not wait for extraction.
+
 ## Outcome
 
 Turn a burst of file changes into a coherent [metadata generation](metadata-generations.md) and a recoverable [Discovery update](discovery-content-metadata.md). Follow the scheduling defaults in [HS Extract](hs-extract.md).
