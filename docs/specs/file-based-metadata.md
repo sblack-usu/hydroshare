@@ -6,7 +6,7 @@ Proposed design · 2026-12-21 · [Architecture checkpoint #6650](https://github.
 
 ## Current demonstration scope (December 24, 2026)
 
-The fresh demo excludes legacy aggregations, migration, full resource versioning and Keycloak authorization migration. Reuse Mario's frontend and Django permission semantics, adapt S3 authorization and replace lifecycle tasks. The checkpoint's 30–51 engineer-week estimate overlaps the supporting estimates below; do not add them.
+The fresh demo excludes legacy aggregations, migration, full resource versioning and Keycloak authorization migration. Reuse Mauriel's frontend and Django permission semantics, adapt S3 authorization and replace lifecycle tasks. The checkpoint's 30–51 engineer-week estimate overlaps the supporting estimates below; do not add them.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
