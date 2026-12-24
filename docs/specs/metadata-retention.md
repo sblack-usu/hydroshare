@@ -2,6 +2,12 @@
 
 Status: Proposed design. Retention safeguards agreed; destructive deletion policy requires team review.
 
+## Current demonstration scope (December 24, 2026)
+
+Protect immutable publication snapshots and referenced inputs and retain metadata history; full series retention, destructive purge and tiered redundancy remain separate.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Scope and benefit
 
 Preserve reproducibility of published datasets while preventing unbounded accumulation of temporary processing output. This specification complements [generations and provenance](metadata-generations.md), [resource versioning](resource-versioning.md) and [processing](metadata-processing.md). It concerns logical retention, not storage redundancy, archival tiers, legal deletion or physical deduplication.
