@@ -1,5 +1,12 @@
 # Architecture package: review findings and questions
 
+## Current demonstration scope (December 24, 2026)
+
+The architectural demo scope is now agreed: fresh generic and hydrology profiles on Cloud Run, Terraform/CI/CD, PostgreSQL first, Django authorization, Atlas, four scientific formats and plugin visualizations. Mario's branch is confirmed by the architect. No legacy aggregations, migration, Keycloak authorization migration or production hardening gate. Remaining questions are validation (generic-only build, frontend integration, S3 authorization and lifecycle parity), measured costs, archive-only evidence and stakeholder review; earlier pilot questions below apply to future production adoption.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
+
 Review of the proposals linked from the [roadmap](roadmap.md) and [architecture overview](architecture.md), against [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650). This is a discussion record, not an approved architecture assessment. Questions below are intentionally unresolved.
 
 The package has useful foundations: it separates the existing system from the proposed changes, makes authorization and publication safety explicit, preserves legacy migration and rollback, and does not present the partial estimates as a complete LOE. The most important remaining work is to agree what decision the checkpoint must support, then supply the evidence and implementation contracts for that decision.
