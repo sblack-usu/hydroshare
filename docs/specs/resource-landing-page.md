@@ -1,4 +1,11 @@
 # File-based resource landing page
+
+## Current demonstration scope (December 24, 2026)
+
+Adopt Mario's Vue 3/S3 frontend on 6016-dedicated-landing-page, subject to build and integration tests. Replace hardcoded schema/domain assumptions with configured forms and plugin components. Demonstrate GeoTIFF and shapefile maps, CSV time-series plots and NetCDF variable/dimension previews. Plugins may use authorized S3 reads or backend visualization services; enforce current access for derived outputs. No legacy aggregations or migration gate.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Discovery](discovery-content-metadata.md).
 
