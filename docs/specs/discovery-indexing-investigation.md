@@ -1,6 +1,12 @@
 # Discovery indexing investigation
 Status: Open technical task; architecture not selected.
 
+## Current demonstration scope (December 24, 2026)
+
+Benchmark the fresh file-based document model, including overlapping groups and configured fields. Legacy sampling is useful evidence but not a prerequisite for the demo. Atlas remains the search engine; physical index layout remains open.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Sampling
 Build a read-only Django management command to sample representative resources and the largest file/content inventories. Generate actual candidate BSON documents; report file/content counts, median/p95/p99/max sizes and counts above 8 and 16 MiB. Do not modify production data or indexes.
 
