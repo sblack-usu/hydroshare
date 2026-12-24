@@ -2,6 +2,12 @@
 
 Status: proposed design; Discovery and the resource landing page share the initial document cache. Redis already supports Celery. No new mandatory service is introduced.
 
+## Current demonstration scope (December 24, 2026)
+
+For the demo, Atlas executes queries and facets; cache individual canonical resource documents, not query results. Both landing page and Discovery use the same generation-aware document representation, with current authorization checked before disclosure. Redis document caching is optional; benchmark before claiming savings.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Contract
 
 Provide a small reusable Python library for Redis connections, tenant/service/version namespacing, serialization, configurable TTLs, bounded timeouts, metrics and graceful cache bypass. Services own key semantics and invalidation. Discovery and the landing-page read path use the same resource JSON-LD cache namespace and representation for the same authorized metadata generation. S3 is authoritative for metadata, Atlas for search execution, and the current authorization provider for access. The cache is disposable and never authoritative. This contract does not imply Celery works without its broker.
