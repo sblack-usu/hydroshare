@@ -15,6 +15,8 @@ Protect immutable publication snapshots and referenced inputs and retain metadat
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
+For the checkpoint, document storage classes, lifecycle policies and differentiated protection/redundancy options and trade-offs only. Implementation belongs to the separate archive/protection workstream. Preserve the demo's metadata revision and publication snapshot safeguards.
+
 ## Scope and benefit
 
 Preserve reproducibility of published datasets while preventing unbounded accumulation of temporary processing output. This specification complements [generations and provenance](metadata-generations.md), [resource versioning](resource-versioning.md) and [processing](metadata-processing.md). It concerns logical retention, not storage redundancy, archival tiers, legal deletion or physical deduplication.
