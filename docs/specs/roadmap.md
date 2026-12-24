@@ -2,6 +2,10 @@
 
 Status: draft checkpoint assessment and proposed sequence for the architect's review, not an approved assessment, release schedule or committed staffing plan. Callie reviews after the architect approves and shares it. Related: [target architecture](architecture.md), [diagrams](architecture-diagrams.md), [implementation plan and estimates](file-based-metadata.md), [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650).
 
+## Current demonstration sequence (December 24)
+
+The [checkpoint assessment](architecture-checkpoint-assessment.md) and its [source investigation](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions) supersede the earlier pilot sequence below for the fresh architectural demo. Start with generic-only build and lightweight resource/authorization contract, adapt Mario's frontend and S3 authorization, replace legacy lifecycle tasks, then demonstrate file metadata and hydrology plugins, Discovery and publication, and deploy/measure both profiles. No legacy aggregation dependencies, migration or Keycloak gate for the demo. Earlier migration/rollout sequence is retained for future production adoption. The 30–51 engineer-week demo estimate is provisional and overlaps the supporting subtotal; do not add them.
+
 ## Start here
 
 This roadmap is the entry point for the formal #6650 assessment, supported by a larger architecture roadmap and detailed designs. It expands beyond file-based metadata into deployment profiles, authorization, operating cost and data protection. It is **not yet a completed assessment**: pilot scope, costs, complete effort and the checkpoint recommendation still need evidence and review.
