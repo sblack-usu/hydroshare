@@ -2,6 +2,12 @@
 
 Status: proposed investigation, not a selected authorization backend. Related to [architecture checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650), [target architecture](architecture.md), [roadmap](roadmap.md), [metadata access policy](metadata-access-policy.md) and [migration](metadata-migration.md).
 
+## Current demonstration scope (December 24, 2026)
+
+Separate future investigation; not a gate for the fresh demo. Retain Django authorization semantics and introduce a provider-neutral contract. Existing ResourceAccess and privilege models reference BaseResource; S3 authorization directly queries legacy tables and needs adaptation. Validate parity and revocation before changing providers.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Objective
 
 Determine whether Keycloak can become the authoritative source and/or policy decision point for HydroShare resource sharing and group membership, allowing independent services such as HSAuth and Discovery to authorize requests without direct dependency on HydroShare's Django access-control tables. Quantify feasibility, correctness, operating cost, performance and migration effort. Preserve existing identity, resource sharing, citation/publication behavior, and standard S3 access.
