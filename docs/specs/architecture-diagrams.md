@@ -43,7 +43,7 @@ flowchart TB
     J --> K["Schema-based landing page"]
     J --> L["Revision-aware Atlas Discovery"]
   end
-  NOW -->|"Incremental migration, reuse infrastructure"| TARGET
+  NOW -->|"Reuse infrastructure; migration is future production work"| TARGET
 ```
 
 The earlier architecture already supports sidecars and event-based updates; the target makes authored JSON authoritative for migrated resources. See [implementation plan](file-based-metadata.md).
@@ -95,7 +95,7 @@ flowchart TD
   R["Schema registry and pinned merge policy"] --> V
   V --> M["Merge resource and content-type metadata"]
   M --> P["Value-level protected provenance"]
-  M --> J["Canonical schema.org JSON-LD"]
+  M --> J["Canonical JSON (schema.org JSON-LD default)"]
   M --> F["File inventory and content summaries"]
   P --> G["Immutable generation manifest"]
   J --> G
