@@ -1,6 +1,6 @@
 # Thin-slice implementation specification
 
-Status: proposed, December 24, 2026. Companion to [architecture checkpoint](architecture-checkpoint-assessment.md), [target architecture](architecture.md) and [roadmap](roadmap.md). This is a standalone first implementation increment, not a replacement for the broader proof of concept or existing specifications.
+Status: scope approved for initial implementation, December 24, 2026. Companion to [architecture checkpoint](architecture-checkpoint-assessment.md), [target architecture](architecture.md) and [roadmap](roadmap.md). This is a standalone first implementation increment, not a replacement for the broader proof of concept or existing specifications.
 
 ## Objective
 
@@ -8,7 +8,7 @@ Prove the riskiest architectural boundaries with a small working vertical slice:
 
 ## Scope
 
-Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (proposed: GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Use Mauriel's Vue/S3 frontend as the starting point, subject to a reproducible build.
+Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Use Mauriel's Vue/S3 frontend as the starting point, subject to a reproducible build.
 
 ## Implementation
 
@@ -18,7 +18,7 @@ Use two configurations of the same core: generic research and hydrology. For thi
 4. Adapt one existing GeoTIFF extractor to the configured registry. Record file identity and input revision, spatial extent and available raster metadata. Merge user, system and extracted values using explicit precedence; protect system fields, record field provenance, retain revisions and conditionally promote a coherent generation. Repeated events must be idempotent.
 5. Adapt the Vue landing page to render the merged JSON and schema-driven editing. Save authored fields with conditional writes. Add a minimal authorized GeoTIFF map preview through the hydrology plugin only. Generic profile supports ordinary file upload/download without the plugin.
 6. Synchronize coherent metadata to Atlas. Configure generic title/keyword search and one hydrology spatial filter from package configuration. Return resource-level results. Enforce current visibility independently of index lag.
-7. Implement private-to-public and public-to-private transitions, file deletion reconciliation and a minimal publication metadata snapshot with pinned schema/input references. Preserve existing publication access and immutability semantics; do not issue real DOIs in the demo.
+7. Implement private-to-public and public-to-private transitions, file deletion reconciliation and a minimal publication metadata snapshot with pinned schema/input references. Preserve existing publication access and immutability semantics; DOI registration and external DOI-provider integration are out of scope.
 8. Deploy both profiles from shared Terraform/CI configuration with isolated data and credentials. Use disposable nonproduction infrastructure. Record deployment steps and observed costs; no formal performance targets.
 
 ## End-to-end demonstration
@@ -42,4 +42,4 @@ Shapefile, CSV and NetCDF plugins; advanced grouping, full copy/version lifecycl
 
 ## Planning and decisions
 
-Suggested order: generic build and authorization seam; storage/metadata round trip; plugin and frontend; Discovery and deployment; acceptance tests. Timebox the initial dependency/build investigation before sizing implementation. GeoTIFF selection and exact minimal publication behavior are proposed for architect review. No validated effort estimate yet; the slice is part of, not additional to, the broader demonstration estimate.
+Suggested order: generic build and authorization seam; storage/metadata round trip; plugin and frontend; Discovery and deployment; acceptance tests. Timebox the initial dependency/build investigation before sizing implementation. GeoTIFF is confirmed as the single scientific content type. Publication is required; DOI registration is excluded. Implementation details may be resolved during development. No validated effort estimate yet; the slice is part of, not additional to, the broader demonstration estimate.
