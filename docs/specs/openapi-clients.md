@@ -1,5 +1,11 @@
 # Public API and generated clients
 
+## Current demonstration scope (December 24, 2026)
+
+Production compatibility and generated clients are separate from the demo. Demo needs generic lifecycle, authorization and scoped storage contracts; ordinary editing uses S3. Full series/merge APIs deferred.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Scope
 
 Publish a new, smaller versioned OpenAPI contract alongside hsapi and hsapi2. Generate reference documentation and low-level clients from the same reviewed contract. Keep current integrations working through [compatibility adapters](metadata-migration.md). Preserve high-level Python workflows in hsclient.
