@@ -1,5 +1,11 @@
 # Metadata event processing and reconciliation
 
+## Current demonstration scope (December 24, 2026)
+
+Use generic Celery lifecycle and extraction tasks, not legacy aggregation tasks. Upload, move and delete reconcile groups; copy authored metadata and data then regenerate derived/system metadata. Ensure idempotency and recovery.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Outcome
 
 Turn a burst of file changes into a coherent [metadata generation](metadata-generations.md) and a recoverable [Discovery update](discovery-content-metadata.md). Follow the scheduling defaults in [HS Extract](hs-extract.md).
