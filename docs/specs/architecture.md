@@ -4,6 +4,10 @@ Status: proposed design for [architecture checkpoint #6650](https://github.com/h
 
 **Companions:** [implementation roadmap](roadmap.md) · [architecture diagrams](architecture-diagrams.md) · [work-package estimates and existing foundations](file-based-metadata.md).
 
+## Current demonstration decisions (December 24)
+
+The [checkpoint assessment and source investigation](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions) supersede conflicting pilot assumptions below. Fresh deployment, no legacy aggregation models or scientific dependencies in generic core; file-based content types replace aggregations. Adopt Mario's Vue/S3 frontend pending build. Retain Django authorization with a lightweight resource identity and provider-neutral contract; adapt S3 authorization SQL and replace legacy lifecycle tasks. PostgreSQL first; Keycloak, migration and full resource versioning are separate tracks. Existing migration sections describe future production adoption, not demo prerequisites.
+
 ## 1. Architectural intent
 
 Move resource and content-type descriptive metadata from database-managed structures to versioned, schema-governed JSON objects. Use the existing S3-compatible storage interface, authorization boundary, Celery event pipeline and Atlas Discovery. Separate generic repository functionality from scientific processing and presentation so a tenant need not deploy domain packages it does not use.
