@@ -12,6 +12,15 @@ Proceed with a fresh architectural demonstration of a configurable scientific re
 | Reduce development-mode cost penalty | Configurable scaling and shared infrastructure promising; compare actual production/development bills |
 | Tiered redundancy | Separate workstream; incorporate completed archive-only POC findings and define protection/recovery objectives |
 
+## Resolved evaluation scope (December 24)
+
+- Exactly two demonstration profiles: general research and hydrology. No third domain package is required.
+- Compare current HydroShare with an equivalent new deployment using comparable workloads, data volumes and protection requirements; separately estimate and demonstrate the operating-cost floor for a small independent repository. Actual billing and provider costs remain to be validated.
+- Document storage classes, lifecycle policies and redundancy/protection trade-offs, including archive-only findings where available. Compare durability, recovery, retrieval latency and cost; storage temperature alone is not redundancy. Implementation is deferred to the separate archive/protection workstream.
+- File operations need not wait for scientific extraction. A short asynchronous delay before refreshed descriptive metadata appears is acceptable; publish coherent generations and enforce current permissions independently of processing lag.
+- Demonstrate configurable Discovery end to end in both profiles; no formal search latency, throughput or indexing performance targets are required for this demo. Production benchmarking remains separate.
+- Cost comparison is agreed; the broader choice of quantitative versus qualitative benefit evaluation remains open. Existing suggested measurements are candidates, not additional acceptance gates.
+
 ## Architecture decisions
 
 - Generic core owns identity, authorization, resource lifecycle, file access, publication and orchestration. PostgreSQL first behind an application-operation persistence boundary; MongoDB operational persistence later. Retain Django authorization; Keycloak separate.
@@ -47,7 +56,7 @@ flowchart TD
 
 General repository: generic metadata, files, sharing, publication and basic Discovery without hydrology packages. Hydrology profile: GeoTIFF raster maps, shapefile vector maps and multifile recognition, CSV timestamped observations and plots, NetCDF variable/dimension selection and basic previews. Reuse existing extractors where practical. Test spatial/temporal coverage, variables, units, configurable filters, and adding a package without modifying core. Browser reads through authorized S3 access or plugin processing for tiling, slicing and subsetting.
 
-Demonstrate resource creation with schema selection, uploads, configurable extraction, manual/automatic overlapping groups, provenance-aware merge, schema-driven editing and visualization, search and publication. Private resources restrict metadata and files; discoverable resources expose metadata but restrict files; public resources expose both; publication adds immutable snapshot and existing publication guarantees. Publication is not a prerequisite for Discovery. Test visibility transitions and revocation across index, cache, landing page, files and derived previews. Deploy both profiles through Terraform/CI/CD and measure costs, deployment time, cold starts and extraction performance.
+Demonstrate resource creation with schema selection, uploads, configurable extraction, manual/automatic overlapping groups, provenance-aware merge, schema-driven editing and visualization, search and publication. Private resources restrict metadata and files; discoverable resources expose metadata but restrict files; public resources expose both; publication adds immutable snapshot and existing publication guarantees. Publication is not a prerequisite for Discovery. Test visibility transitions and revocation across index, cache, landing page, files and derived previews. Deploy both profiles through Terraform/CI/CD and evaluate the two agreed cost scenarios; other benefit metrics remain candidates pending review.
 
 ## Existing work and reuse
 
@@ -101,7 +110,7 @@ Illustrative USD/month assumptions, not verified provider pricing or measured bi
 | Metadata and extraction | 8–13 | JSON, provenance, grouping, Celery |
 | Frontend and packages | 7–12 | Vue and four scientific content types/visualizations |
 | Discovery and lifecycle | 6–10 | Configurable search, access transitions, snapshots, cache |
-| Deployment and evaluation | 4–8 | Automation, both profiles, benchmarks |
+| Deployment and evaluation | 4–8 | Automation, both profiles, cost evaluation |
 
 Phases redistribute workstream estimates and can overlap. No production migration prerequisite.
 
