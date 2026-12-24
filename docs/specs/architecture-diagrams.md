@@ -2,6 +2,28 @@
 
 Proposed logical views, not production topology. Authorization diagrams show the existing Django authorization baseline; [Keycloak authorization-provider candidates](keycloak-access-control-investigation.md#4-alternatives-and-proof-of-concept) are documented separately and are not yet selected. See [architecture overview](architecture.md) and [roadmap](roadmap.md). Mermaid diagrams are version-controlled as text so they can be reviewed and maintained with the specifications. Nodes named as functions do not require independently deployed services.
 
+## Current demonstration scope (December 24, 2026)
+
+The following diagrams include future production migration/versioning views. For the fresh demo, omit legacy aggregations, use a lightweight resource identity and Django authorization behind a provider-neutral contract, adapt S3 SQL, and use configured scientific workers only.
+
+```mermaid
+flowchart LR
+  V[Mario Vue frontend] --> A[Generic lifecycle and authorization]
+  A --> P[PostgreSQL operational records]
+  A --> S[S3 access boundary]
+  V --> S
+  S --> O[Object storage]
+  O --> W[Celery generic processing]
+  W --> X[Optional domain plugins]
+  X --> W
+  W --> O
+  W --> D[Atlas derived index]
+  A --> D
+```
+
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Existing foundation and target delta
 
 ```mermaid
