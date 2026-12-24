@@ -2,6 +2,12 @@
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Discovery](discovery-content-metadata.md).
 
+## Current demonstration scope (December 24, 2026)
+
+Adopt Mario's confirmed 6016-dedicated-landing-page Vue/S3 implementation pending reproducible build, including local cznet-vue-core dependency. Separate HydroShare/schema.org assumptions into configured schemas and domain components. Hydrology package supplies GeoTIFF/shapefile maps, CSV plots and NetCDF previews. No legacy aggregation endpoints.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Goals
 Render and edit resource and content-type metadata from S3-backed JSON using shared versioned schemas. Preserve existing resource URLs, access rules, publication immutability and functionality. Do not require Django file-management endpoints for ordinary S3 file operations.
 
