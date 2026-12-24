@@ -14,7 +14,7 @@ Provide a small reusable Python library for Redis connections, tenant/service/ve
 
 ## Shared document cache
 
-- Cache the complete reader-facing resource JSON-LD document (the public-safe projection of a verified generation in the first rollout), not query results or a separate Discovery-only resource card.
+- Cache the complete reader-facing resource JSON document (JSON-LD for the default schema.org vocabulary) (the public-safe projection of a verified generation in the first rollout), not query results or a separate Discovery-only resource card.
 - Key by tenant, resource version ID, verified metadata generation ID, effective access-policy revision, and projection/serialization version. Include any other determinant of representation identity. Never use an unversioned resource ID alone. Only share identical audience-safe documents.
 - Resolve current authorization and the eligible generation independently of Redis. Never treat a cached document or an Atlas hit as access authorization. Restricted provenance, authored edits, editor-only sidecars and permission-filtered documents are outside the shared public cache; private/editor reads use existing authorized paths.
 - Use a common server-side metadata reader in existing components (e.g., Discovery and the existing S3 proxy/landing-page read path). Browser clients do not connect to Redis. No new service or replacement metadata write API is required; standard S3 reads and conditional writes remain supported.
