@@ -2,6 +2,12 @@
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Landing page](resource-landing-page.md).
 
+## Current demonstration scope (December 24, 2026)
+
+For the demo, generic fields and domain-specific fields, labels, filters and facets are registered through version-controlled schema/package configuration. Atlas remains required; scientific fields are enabled only with the relevant package. Queries/facets execute in Atlas; individual resource documents may be cached. No legacy aggregation queries.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## 1. Objective
 Extend HydroShare Discovery using its MongoDB Atlas search infrastructure so researchers can find resources by scientific content and ordinary file metadata, without changing the primary result entity from resource to file or content type.
 
