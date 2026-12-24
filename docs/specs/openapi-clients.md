@@ -2,6 +2,13 @@
 
 ## Current demonstration scope (December 24, 2026)
 
+Existing interfaces needed by Mario's frontend, S3 access and the lightweight resource lifecycle remain in scope. New comprehensive OpenAPI/generated-client rollout and general-purpose plugin endpoints or scientific workflows are later work.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
+
+## Current demonstration scope (December 24, 2026)
+
 Production compatibility and generated clients are separate from the demo. Demo needs generic lifecycle, authorization and scoped storage contracts; ordinary editing uses S3. Full series/merge APIs deferred.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
