@@ -1,5 +1,11 @@
 # Resource series, file manifests and publication
 
+## Current demonstration scope (December 24, 2026)
+
+Full resource series, draft chains and merge/version workflows are future scope. Demo retains stable identity, metadata revisions, configurable publication validation/publisher, immutable publication snapshot and existing publication guarantees. Copy creates independent resource with lineage and regenerates derived/system metadata.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Model and boundaries
 
 Django owns series membership, immediate predecessor, resource identifiers, publication state, permissions and policy references. Enforce at most one mutable draft per series, including concurrent creation. Each published version has its own stable landing page and citation. Metadata generations can advance independently. Store immutable manifests and snapshots in S3.
