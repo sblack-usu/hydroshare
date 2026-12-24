@@ -1,5 +1,11 @@
 # Migration and coexistence
 
+## Current demonstration scope (December 24, 2026)
+
+This entire specification is a future production adoption track, not a prerequisite for the fresh demonstration. New demo resources use file-based metadata exclusively; no legacy aggregation models or dual-write path. Preserve migration requirements for subsequent adoption.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
 ## Objective
 
 Introduce [series IDs and manifests](resource-versioning.md) alongside existing HydroShare resources. Preserve resource IDs, URLs, citations, access assignments and supported client contracts. Migrate DB-managed resource and content-type metadata to the authored and system JSON representation in the same incremental rollout. No destructive rewrite or storage deduplication in phase one.
