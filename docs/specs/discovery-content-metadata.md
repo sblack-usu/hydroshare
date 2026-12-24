@@ -8,6 +8,8 @@ For the demo, generic fields and domain-specific fields, labels, filters and fac
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
+Demonstrate basic configurable search in the general profile and package-defined spatial, temporal and scientific fields/filters/facets in the hydrology profile without core changes. No third package or formal indexing/search performance targets are required for demo acceptance; production-scale benchmarking and backend sizing remain follow-up. Correct query semantics and access control remain required.
+
 ## 1. Objective
 Extend HydroShare Discovery using its MongoDB Atlas search infrastructure so researchers can find resources by scientific content and ordinary file metadata, without changing the primary result entity from resource to file or content type.
 
