@@ -9,6 +9,8 @@ Adopt Mario's confirmed 6016-dedicated-landing-page Vue/S3 implementation pendin
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
+File changes may precede refreshed extracted metadata by a short asynchronous processing interval. Render the last eligible coherent generation until a replacement is ready, without implying stale extracted values describe current files; current authorization applies independently. No fixed extraction latency target is established.
+
 ## 1. Goals
 Render and edit resource and content-type metadata from S3-backed JSON using shared versioned schemas. Preserve existing resource URLs, access rules, publication immutability and functionality. Do not require Django file-management endpoints for ordinary S3 file operations.
 
