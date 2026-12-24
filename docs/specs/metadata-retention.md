@@ -1,5 +1,12 @@
 # Metadata retention and dependency-safe cleanup
 
+## Current demonstration scope (December 24, 2026)
+
+Demo retains metadata revisions and protects publication snapshots and their dependencies; no destructive cleanup or full resource-versioning prerequisite. Advanced retention, archive-only findings and differentiated redundancy are separate production work.
+
+See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+
+
 Status: Proposed design. Retention safeguards agreed; destructive deletion policy requires team review.
 
 ## Current demonstration scope (December 24, 2026)
