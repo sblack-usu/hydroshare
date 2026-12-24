@@ -10,7 +10,7 @@ The fresh demo excludes legacy aggregations, migration, full resource versioning
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
-## Scope and sequence
+## Supporting production work packages (not the demo estimate)
 
 Read with the existing [resource landing page](resource-landing-page.md), [HS Extract](hs-extract.md) and [Discovery](discovery-content-metadata.md) designs. These proposals define implementation and acceptance criteria. They do not change production behavior.
 
@@ -52,7 +52,7 @@ Provisional investigation effort: **7–12 engineer-days**, outside the eight-wo
 
 A series groups resource versions. Each version can have many metadata generations. A generation pins input revisions and schema and policy versions. A file manifest freezes a version's inventory. A generation manifest describes one metadata result. The stable current pointer selects the last verified result. Publishing a resource freezes its original snapshot. Promoting a metadata generation does not publish a resource or mint a DOI.
 
-Start with the schema and policy contracts. Deliver one complete path from a conditional metadata edit through provenance, processing and an authorized Discovery update. Verify proxy conditional writes, exact object generation reads, retention protection and browser ETag access early. Implement version creation and publication against these contracts. Run shadow migration before switching writes. Design the public API in parallel and use the same acceptance fixtures for both client languages.
+For the fresh demo, start with a lightweight resource identity, schema and policy contracts. Deliver one complete path from a conditional metadata edit through provenance, processing and an authorized Discovery update. Verify proxy conditional writes, exact object generation reads, retention protection and browser ETag access early. Implement publication snapshots against these contracts. Full series version creation and shadow migration belong to future production adoption. Design the public API in parallel and use the same acceptance fixtures for both client languages.
 
 ## Retention boundary and remaining decisions
 
