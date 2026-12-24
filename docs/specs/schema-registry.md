@@ -9,7 +9,7 @@ See [checkpoint decisions and source evidence](architecture-checkpoint-assessmen
 
 ## Registry contract
 
-Store immutable JSON Schema documents and their dependencies in S3. A centrally managed catalog records schema ID, version, dialect, content type, audience where applicable, object reference, digest and supported reader or transformation versions. An active binding selects a version for each tenant, content type and purpose. Resolve the full reference set before activation. Retain historical definitions and readers while referenced.
+Store immutable JSON Schema documents and their dependencies in S3. A centrally managed catalog records schema ID, version, dialect, content type, audience where applicable, object reference, digest and supported reader or transformation versions. An active binding selects a version for each tenant, resource schema or content type, and purpose. The deployment defines a default resource schema; creation may select another enabled schema and pins its identifier and version. Resolve the full reference set before activation. Retain historical definitions and readers while referenced.
 
 Pin declared schema versions per document in the [generation manifest](metadata-generations.md). Support mixed versions within one resource. The form renderer, API adapters, extraction pipeline and validators resolve the same declared versions. Changing an active binding affects future eligible processing. It cannot reinterpret a previous generation.
 
