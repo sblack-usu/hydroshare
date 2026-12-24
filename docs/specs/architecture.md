@@ -8,6 +8,8 @@ Status: proposed design for [architecture checkpoint #6650](https://github.com/h
 
 Move resource and content-type descriptive metadata from database-managed structures to versioned, schema-governed JSON objects. Use the existing S3-compatible storage interface, authorization boundary, Celery event pipeline and Atlas Discovery. Separate generic repository functionality from scientific processing and presentation so a tenant need not deploy domain packages it does not use.
 
+In practical terms, an authorized user edits metadata through the existing S3-facing boundary; background processing validates it and produces a coherent, versioned representation for the landing page and search. Publication snapshots and access controls remain protected. A generic deployment would retain core repository capabilities while enabling only the scientific extensions it needs. Whether this configuration meets pilot needs and actually costs less is still to be demonstrated.
+
 The existing 4.x system provides S3-backed storage, direct authorized file access, metadata sidecars, event-driven extraction and a JSON-LD search synchronization path. The design extends these foundations rather than replacing them. See [existing foundation and implementation references](file-based-metadata.md#existing-foundation-and-incremental-delta).
 
 ## 2. Logical boundaries
@@ -43,7 +45,7 @@ flowchart LR
   Q --> C
 ```
 
-Arrows are logical data/control paths. The diagram retains Django as the **authorization baseline**, not the selected final provider. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
+Arrows are logical data/control paths. The shared JSON-LD reader on the Discovery path is a candidate subject to benchmarking, not a selected replacement for full-document Atlas responses. The diagram retains Django as the **authorization baseline**, not the selected final provider. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
 
 | Boundary | Authoritative responsibility |
 | --- | --- |
@@ -73,7 +75,7 @@ Detailed specifications: [landing page](resource-landing-page.md), [HS Extract](
 | Domain schemas and extractor-specific dependencies | Do not load disabled modules | Install declared dependencies for enabled extensions |
 | Advanced discovery and publication/API enhancements | Stage according to pilot acceptance | Stage according to pilot acceptance |
 
-The archive-only proof of concept is separate work; incorporate its existing findings. A lighter tenant is a deployment configuration, not an assertion that shared databases or infrastructure can be safely partitioned without additional design. Tenant isolation, module registration interfaces, worker placement, packaging, supported profiles and default policy need explicit verification and team approval.
+The archive-only proof of concept is separate work; incorporate its findings if available. A lighter tenant is a deployment configuration, not an assertion that shared databases or infrastructure can be safely partitioned without additional design. Tenant isolation, module registration interfaces, worker placement, packaging, supported profiles and default policy need explicit verification and team approval.
 
 ## 5. Compatibility and migration
 
@@ -97,4 +99,19 @@ Quantify the remaining cost floor by configuration and measure current operating
 
 ## 7. Optional shared caching
 
-See [caching specification](caching.md). Atlas executes every Discovery query and returns ordered IDs, generation/policy references and live query-specific details. Discovery and the landing page share one optional Redis cache of the same authorized resource JSON-LD generation, populated through the existing S3 read path on misses. A reusable Python library provides Redis access; services own invalidation and check current authorization. Generation- and policy-aware keys prevent mixing revisions, and cache hits do not confer access. Reuse Celery Redis only after broker isolation is demonstrated. Cache failure bypasses to authoritative sources; no new required service. No query-result caching in the initial design.
+See [caching specification](caching.md). One candidate has Atlas execute every Discovery query and return ordered IDs, generation/policy references and live query-specific details, with Discovery and the landing page sharing an optional Redis cache of the same authorized resource JSON-LD generation. Compare that whole read path, including S3 hydration, with full-document Atlas responses before selecting it. In the cache proposal, a reusable Python library provides Redis access; services own invalidation and check current authorization. Generation- and policy-aware keys prevent mixing revisions, and cache hits do not confer access. Reuse Celery Redis only after broker isolation is demonstrated. Cache failure bypasses to authoritative sources; no new required service. No query-result caching is proposed initially.
+
+## 8. Guide to the specifications
+
+These are proposals and investigation plans, not proof of deployed behavior. Some detailed sections describe working agreements; their scope and stakeholder approval still need confirmation at the checkpoint.
+
+| If you want to understand... | Read | Diagram |
+| --- | --- | --- |
+| Sequence, effort and decision gates | [Roadmap](roadmap.md), [implementation plan and estimates](file-based-metadata.md), [review findings](review.md) | [Current and target](architecture-diagrams.md#1-existing-foundation-and-target-delta) |
+| Forms and metadata editing | [Landing page](resource-landing-page.md), [schema registry](schema-registry.md), [access policy](metadata-access-policy.md) | [Authorized read and edit](architecture-diagrams.md#2-authorized-metadata-read-and-edit) |
+| Scientific files and metadata generation | [HS Extract](hs-extract.md), [generations and provenance](metadata-generations.md), [processing and recovery](metadata-processing.md) | [Composition](architecture-diagrams.md#3-metadata-composition-and-provenance), [event pipeline](architecture-diagrams.md#4-batched-event-pipeline-and-recovery), [file relationships](architecture-diagrams.md#5-resource-and-scientific-content-relationships) |
+| Search behavior and physical design | [Discovery requirements](discovery-content-metadata.md), [indexing investigation](discovery-indexing-investigation.md) | [Discovery](architecture-diagrams.md#6-discovery-projection-and-search) |
+| Versions, migration and preservation | [Versioning and publication](resource-versioning.md), [migration](metadata-migration.md), [retention](metadata-retention.md) | [Versions](architecture-diagrams.md#7-resource-versions-file-snapshots-and-metadata-generations), [migration](architecture-diagrams.md#8-migration-and-rollback), [retention](architecture-diagrams.md#9-retention-and-dependency-protection) |
+| Deployment and access alternatives | [Keycloak investigation](keycloak-access-control-investigation.md), [access policy](metadata-access-policy.md) | [Module boundary](architecture-diagrams.md#10-candidate-domain-module-boundary) |
+| Client compatibility | [OpenAPI and clients](openapi-clients.md), [migration](metadata-migration.md) | [Migration](architecture-diagrams.md#8-migration-and-rollback) |
+| Optional read-path caching | [Caching proposal](caching.md) | [Shared cache](architecture-diagrams.md#11-shared-resource-json-ld-cache) |

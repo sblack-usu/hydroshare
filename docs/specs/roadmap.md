@@ -1,10 +1,49 @@
 # HydroShare architecture roadmap
 
-Status: proposed sequence for review, not a release schedule or committed staffing plan. Related: [target architecture](architecture.md), [diagrams](architecture-diagrams.md), [implementation plan and estimates](file-based-metadata.md), [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650).
+Status: draft checkpoint assessment and proposed sequence for the architect's review, not an approved assessment, release schedule or committed staffing plan. Callie reviews after the architect approves and shares it. Related: [target architecture](architecture.md), [diagrams](architecture-diagrams.md), [implementation plan and estimates](file-based-metadata.md), [checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650).
+
+## Start here
+
+This roadmap is the entry point for the formal #6650 assessment, supported by a larger architecture roadmap and detailed designs. It expands beyond file-based metadata into deployment profiles, authorization, operating cost and data protection. It is **not yet a completed assessment**: pilot scope, costs, complete effort and the checkpoint recommendation still need evidence and review.
+
+- **For a quick architectural orientation:** read the [architecture overview](architecture.md), then its [diagram views](architecture-diagrams.md).
+- **For sequencing and estimates:** use the diagram and work packages below. The **62–108 engineer-day subtotal is not the full project estimate**.
+- **For review and discussion:** start with the [review findings and questions](review.md); the [document guide](architecture.md#8-guide-to-the-specifications) links to every detailed proposal.
 
 ## Goal
 
-Build on the current S3, proxy, Celery and Atlas architecture to make HydroShare more maintainable, reduce domain coupling and support lighter tenant configurations. Retain existing functionality during incremental adoption. The archive-only investigation is an input, not a repeated work package.
+Build on the current S3, proxy, Celery and Atlas architecture to make HydroShare more maintainable, reduce domain coupling and support lighter tenant configurations. Retain existing functionality during incremental adoption. Use archive-only proof-of-concept findings if available rather than assume the work needs repeating.
+
+## Draft architecture checkpoint assessment
+
+**Preliminary conclusion:** The architect's current judgment is that the project is broadly on track and feasible, with AI-assisted coding making implementation easier. The proposed approach is phased development alongside the current system until individual features are ready. This is a provisional assessment, not yet a measured delivery forecast: the reasoning and supporting evidence remain to be reviewed, the pilot is undefined, representative tier costs are not established, and the most resistant objective has not been identified. Phased coexistence must still preserve a single authoritative write path for each migrated resource.
+
+| Checkpoint objective | What the package contributes | Assessment still needed |
+| --- | --- | --- |
+| Isolate hydrology-specific functionality | Proposes a generic repository core, schema-driven metadata and optional scientific extraction. | Inventory actual domain dependencies, define a representative generic profile and demonstrate that it runs required workflows without disabled packages, workers or services. Until then, feasibility and remaining LOE are uncertain. |
+| Reduce the development-mode cost penalty | Builds on existing storage, proxy and worker foundations instead of assuming they must be replaced. | Measure current production and development baselines on comparable terms, including fixed/shared allocations. Model representative lighter configurations and usage; existing designs do not quantify a current penalty or projected savings. |
+| Right-size redundancy to data value | Identifies published snapshots and protected dependencies that a protection design must preserve. | Use archive-only findings if available and define protection classes, durability and recovery objectives, restore tests and operating costs. Metadata retention and storage temperature are not evidence of differentiated redundancy. |
+
+**Resistance and risk:** The highest-uncertainty areas identified for investigation include separating domain dependencies, making authorization/publication safe across services and storage, migrating without losing accepted edits or citations, and delivering correct, authorized Discovery at scale. These are risk areas in the proposals, not a measured ranking of which checkpoint objective has proven most resistant. Compare the three objectives once implementation evidence is available.
+
+**Cost and effort:** No representative operating-cost ranges or complete delivery estimate have been established. The [62–108 engineer-day subtotal](#work-package-effort-already-estimated) covers only eight supporting packages and excludes substantial work; it must not be presented as the cost or LOE of the pilot or whole refactor. The architect expects AI assistance to ease implementation, but no quantified productivity improvement has been validated or applied to these estimates.
+
+**Historical context, not a current cost baseline:** The supplied internal draft, [*HydroShare: RENCI to cloud timeline*](https://docs.google.com/document/d/1I4USI6nDZ1cRMKieCYKL8_nAKokVhxY2dq_JTruCQC4/edit) (access may be restricted), provides historical context on infrastructure changes and cost reductions. It is not a current itemized production/development bill or a tenant cost model. Although #6650 describes its linked document as remaining metadata effort, the supplied PDF is a cloud-migration timeline and does not provide that detailed LOE or the archive-only protection findings; proceed with the assessment without assuming those inputs are available.
+
+**Decision and review:** Review the preliminary on-track judgment and its reasoning, define the pilot, gather baseline and tier evidence, size remaining work and confirm a recommendation with assumptions and residual risks. The architect reviews this assessment first; after approval it can be shared with Callie for the review required by #6650. See the [review findings](review.md) for questions and the remaining evidence.
+
+### Candidate cost scenarios for discussion
+
+These are illustrative comparisons, not approved offerings, recovery promises, pilot requirements or measured prices. Set workload quantities and protection objectives with stakeholders before estimating.
+
+| Scenario | Candidate configuration / workload | What it helps assess |
+| --- | --- | --- |
+| Current HydroShare production and development | Existing service footprint, data, traffic and protection, measured over the same representative period. Include linked services and shared costs with explicit allocation. | Actual present-day environment costs and the development-mode penalty; distinguish shared from dedicated services and historical from future savings. |
+| Small generic repository | Core identity, sharing, storage, generic metadata and basic Discovery; low activity; scientific modules disabled where feasible. | Minimum practical service floor and savings available from generic-only packaging. |
+| Active scientific repository | Core plus selected scientific extractors and presentation, with recurring uploads and search. | Incremental processing, storage, search and operational costs of enabled domain functionality. |
+| Preservation-oriented repository | Core plus a material published-data inventory, protection and recovery targets to be agreed; activity and extraction specified separately. | Sensitivity to storage growth, replication, backup and restore, without assuming that logical retention or a storage class provides a redundancy guarantee. |
+
+For each scenario document data volume and growth, users, upload/download/search rates, data transfer, enabled modules, availability and recovery requirements, storage and backup, worker/service floors, shared allocations and demand sensitivity. Show one-time migration and implementation effort separately from recurring operating costs. Compare like-for-like protection and service levels; do not assume the three candidate configurations correspond to any existing or approved customer tier.
 
 ## Suggested delivery sequence
 
@@ -26,9 +65,36 @@ flowchart TD
   A --> KC["Keycloak access-control investigation"]
   KC -->|"Provider decision before provider-specific work"| F
   L --> F
+  click A href "review.md"
+  click B href "architecture.md#8-guide-to-the-specifications"
+  click C href "architecture-diagrams.md#3-metadata-composition-and-provenance"
+  click D href "resource-landing-page.md"
+  click E href "metadata-migration.md"
+  click F href "review.md#1-checkpoint-and-pilot-scope"
+  click G href "metadata-migration.md#rollout-and-rollback"
+  click H href "review.md"
+  click I href "discovery-content-metadata.md"
+  click J href "resource-versioning.md"
+  click K href "openapi-clients.md"
+  click L href "review.md#2-cost-redundancy-and-effort"
+  click KC href "keycloak-access-control-investigation.md"
 ```
 
 Stage numbers express dependencies, not dates. Work after the pilot gate can proceed sooner if capacity and stakeholder priorities allow. The precise pilot essentials remain a team decision; minimum publication/access guarantees are never optional.
+
+Diagram links may not be interactive in every Markdown renderer. The stage links below provide the same navigation, including links to the relevant diagrams:
+
+| Diagram node | Architecture and design links |
+| --- | --- |
+| 0. Baseline and feasibility | [Review questions](review.md#1-checkpoint-and-pilot-scope), [existing-to-target view](architecture-diagrams.md#1-existing-foundation-and-target-delta) |
+| 1. Schema and authorization | [Schema](schema-registry.md), [access policy](metadata-access-policy.md), [authorized edit diagram](architecture-diagrams.md#2-authorized-metadata-read-and-edit) |
+| 2. File metadata slice | [Generations](metadata-generations.md), [processing](metadata-processing.md), [composition diagram](architecture-diagrams.md#3-metadata-composition-and-provenance), [recovery diagram](architecture-diagrams.md#4-batched-event-pipeline-and-recovery) |
+| 3. Generic repository | [Landing page](resource-landing-page.md), [HS Extract](hs-extract.md), [module boundary diagram](architecture-diagrams.md#10-candidate-domain-module-boundary) |
+| 4. Migration and pilot | [Migration](metadata-migration.md), [migration diagram](architecture-diagrams.md#8-migration-and-rollback), [pilot questions](review.md#1-checkpoint-and-pilot-scope) |
+| Pilot gate and rollout | [Checkpoint questions](review.md#1-checkpoint-and-pilot-scope), [rollout and rollback](metadata-migration.md#rollout-and-rollback) |
+| Expanded functionality | [Discovery](discovery-content-metadata.md) and [diagram](architecture-diagrams.md#6-discovery-projection-and-search); [versioning](resource-versioning.md) and [diagram](architecture-diagrams.md#7-resource-versions-file-snapshots-and-metadata-generations); [retention](metadata-retention.md) and [diagram](architecture-diagrams.md#9-retention-and-dependency-protection); [clients](openapi-clients.md) |
+| Parallel investigations | [Cost, modularization and protection questions](review.md#2-cost-redundancy-and-effort), [Discovery benchmark](discovery-indexing-investigation.md), [Keycloak investigation](keycloak-access-control-investigation.md) |
+| Optional cache | [Caching proposal](caching.md), [cache diagram](architecture-diagrams.md#11-shared-resource-json-ld-cache) |
 
 | Stage | Deliverable | Exit evidence |
 | --- | --- | --- |
@@ -90,7 +156,7 @@ No aggregate LOE until the unestimated scope and overlaps are reviewed. The eigh
 ## Suggested next work
 
 1. Confirm what must be present in the lighter-tenant pilot, including whether advanced publication/versioning and new clients are prerequisites.
-2. Establish current cost and operational baseline; use archive-only assessment findings already prepared.
+2. Establish current cost and operational baseline; incorporate archive-only findings if available.
 3. Run the [Keycloak access-control investigation](keycloak-access-control-investigation.md), proxy capability tests and [Discovery indexing investigation](discovery-indexing-investigation.md); verify the benchmark command against representative data without modifying production.
 4. Size unestimated work and assemble a dependency-aware checkpoint LOE with the team.
 
