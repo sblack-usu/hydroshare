@@ -1,11 +1,5 @@
 # File-based resource landing page
 
-## Current demonstration scope (December 24, 2026)
-
-Adopt Mario's Vue 3/S3 frontend on 6016-dedicated-landing-page, subject to build and integration tests. Replace hardcoded schema/domain assumptions with configured forms and plugin components. Demonstrate GeoTIFF and shapefile maps, CSV time-series plots and NetCDF variable/dimension previews. Plugins may use authorized S3 reads or backend visualization services; enforce current access for derived outputs. No legacy aggregations or migration gate.
-
-See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
-
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Discovery](discovery-content-metadata.md).
 
@@ -19,7 +13,7 @@ See [checkpoint decisions and source evidence](architecture-checkpoint-assessmen
 Render and edit resource and content-type metadata from S3-backed JSON using shared versioned schemas. Preserve existing resource URLs, access rules, publication immutability and functionality. Do not require Django file-management endpoints for ordinary S3 file operations.
 
 ## 2. Reading and presentation
-Use .hsjsonld/dataset_metadata.json as the logical root, resolving the published revision through the processing manifest defined by HS Extract. Select a resource view by additionalType. Resolve recognized hasPart and associatedMedia sidecars into validated view models. Accept legacy inline arrays and legacy manifest names during migration. Never send credentials to external URLs; restrict authenticated reads to the configured origin, resource prefix and recognized metadata objects. External relations are links, not crawled metadata.
+Use .hsjsonld/dataset_metadata.json as the logical root, resolving the published revision through the processing manifest defined by HS Extract. Select a resource view through the configured schema/package registry; additionalType is the default schema.org adapter convention, not a core requirement. Resolve recognized hasPart and associatedMedia sidecars into validated view models. Accept legacy inline arrays and legacy manifest names during migration. Never send credentials to external URLs; restrict authenticated reads to the configured origin, resource prefix and recognized metadata objects. External relations are links, not crawled metadata.
 Render title, description, creators, dates, citation, coverage, keywords, funding, relations, status, README, file inventory and size as applicable. Use schema annotations for labels and help; Vue owns layout. Handle missing or malformed optional metadata without losing usable sections. Cache requests per page load and cancel obsolete requests on navigation.
 
 ## 3. Editing
@@ -36,7 +30,7 @@ CollectionResource displays a member list rather than a normal file browser. Res
 ## 6. Processing and consistency
 Show pending, successful and failed processing states and researcher-safe validation messages to authorized editors. Retain the last valid published revision while new metadata is processing or invalid; label stale results. Resolve the current generation through the stable publication manifest under .hsjsonld; never select a generation by directory age. Verify manifest revision and ETags before presenting related outputs as consistent. Retry transient mismatches; do not combine revisions. Do not expose internal logs or restricted provenance. Authorization is enforced by the storage service, not merely hidden UI.
 
-## 7. Migration
+## 7. Future production migration (not a demo prerequisite)
 Migrate incrementally per resource; preserve existing authored metadata and provenance where known. Keep legacy page available until conversion, extraction and validation succeed. Migration is repeatable and must not overwrite newer user edits. Preserve collection and dataset behavior and published resource integrity.
 
 ## 8. Acceptance criteria
