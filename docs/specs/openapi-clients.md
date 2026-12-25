@@ -10,6 +10,8 @@ Vue and ordinary S3 clients use GetObject and conditional PutObject for authoriz
 
 Comprehensive OpenAPI rollout, generated clients, series and merge APIs, general plugin endpoints and scientific workflows remain future work.
 
+The optional [workflow connector proposal](workflow-connectors.md) uses selected operations from a reviewed external service contract. It is separate from HydroShare’s generated clients and the required thin slice.
+
 ## Future production scope
 
 Publish a new, smaller versioned OpenAPI contract alongside hsapi and hsapi2. Generate reference documentation and low-level clients from the same reviewed contract. Keep current integrations working through [compatibility adapters](metadata-migration.md). Preserve high-level Python workflows in hsclient.

@@ -120,6 +120,7 @@ These are proposals and investigation plans, not proof of deployed behavior. Som
 | If you want to understand... | Read | Diagram |
 | --- | --- | --- |
 | Sequence, effort and decision gates | [Roadmap](roadmap.md), [implementation plan and estimates](file-based-metadata.md), [review findings](review.md) | [Current and target](architecture-diagrams.md#1-existing-foundation-and-target-delta) |
+| Optional external execution after the thin slice | [Resource workspaces and FIMBox connector proposal](workflow-connectors.md) | — |
 | Forms and metadata editing | [Landing page](resource-landing-page.md), [schema registry](schema-registry.md), [access policy](metadata-access-policy.md) | [Authorized read and edit](architecture-diagrams.md#2-authorized-metadata-read-and-edit) |
 | Scientific files and metadata generation | [HS Extract](hs-extract.md), [generations and provenance](metadata-generations.md), [processing and recovery](metadata-processing.md) | [Composition](architecture-diagrams.md#3-metadata-composition-and-provenance), [event pipeline](architecture-diagrams.md#4-batched-event-pipeline-and-recovery), [file relationships](architecture-diagrams.md#5-resource-and-scientific-content-relationships) |
 | Search behavior and physical design | [Discovery requirements](discovery-content-metadata.md), [indexing investigation](discovery-indexing-investigation.md) | [Discovery](architecture-diagrams.md#6-discovery-projection-and-search) |
