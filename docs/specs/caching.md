@@ -4,6 +4,8 @@ Status: proposed design; Discovery and the resource landing page share the initi
 
 ## Current demonstration scope (December 24, 2026)
 
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. Check current access independently of cached revisions.
+
 For the demo, Atlas executes queries and facets; cache individual canonical resource documents, not query results. Both landing page and Discovery use the same generation-aware document representation, with current authorization checked before disclosure. Redis document caching is optional; benchmark before claiming savings.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
@@ -17,7 +19,7 @@ Provide a small reusable Python library for Redis connections, tenant/service/ve
 - Cache the complete reader-facing resource JSON document (JSON-LD for the default schema.org vocabulary) (the public-safe projection of a verified generation in the first rollout), not query results or a separate Discovery-only resource card.
 - Key by tenant, resource version ID, verified metadata generation ID, effective access-policy revision, and projection/serialization version. Include any other determinant of representation identity. Never use an unversioned resource ID alone. Only share identical audience-safe documents.
 - Resolve current authorization and the eligible generation independently of Redis. Never treat a cached document or an Atlas hit as access authorization. Restricted provenance, authored edits, editor-only sidecars and permission-filtered documents are outside the shared public cache; private/editor reads use existing authorized paths.
-- Use a common server-side metadata reader in existing components (e.g., Discovery and the existing S3 proxy/landing-page read path). Browser clients do not connect to Redis. No new service or replacement metadata write API is required; standard S3 reads and conditional writes remain supported.
+- Use a common server-side metadata reader in existing components (e.g., Discovery and the pilot S3 proxy/landing-page read path for the slice). Browser clients do not connect to Redis. No new service or replacement metadata write API is required; standard S3 reads and conditional writes remain supported.
 
 ## Discovery request path
 

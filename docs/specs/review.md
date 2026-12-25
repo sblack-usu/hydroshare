@@ -13,7 +13,7 @@ The package has useful foundations: it separates the existing system from the pr
 
 ## Current demonstration scope (December 24, 2026)
 
-Resolved: Mauriel's frontend, no legacy aggregations, existing HydroShare IDs and API permissions with [validated S3 writes](metadata-access-policy.md#write-path-and-audit), generic-only packaging, optional scientific plugins, migration and Keycloak deferred. Remaining evidence: builds, dependency graph, lifecycle/access parity, actual costs, archive-only findings and team review.
+Resolved: Mauriel's frontend, no legacy aggregations, existing HydroShare IDs and API permissions with [validated S3 writes](metadata-access-policy.md#write-path-and-audit), generic-only packaging, optional scientific plugins, migration and Keycloak deferred. The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. Remaining evidence: delegated S3 access and revocation, reserved keys, protected outputs, durable delivery, publication races, builds, dependency graph, lifecycle/access parity, actual costs, archive-only findings and team review.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

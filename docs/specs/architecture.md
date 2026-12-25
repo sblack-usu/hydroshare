@@ -24,19 +24,19 @@ The existing 4.x system provides S3-backed storage, direct authorized file acces
 flowchart LR
   C["Web UI and standard S3 clients"] --> A["Existing HydroShare lifecycle and permissions API"]
   K["Keycloak identity"] --> A
-  A --> P["S3 authorization proxy"]
+  P["Pilot S3 proxy"] -->|Current access| A
   C -->|"Scoped S3 reads and writes"| P
-  P --> O[("Object storage: data, user JSON, protected metadata")]
-  O -->|Committed inputs only| E["Existing S3 event routing"]
+  P --> U["Production HydroShare S3 proxy"] --> O[("Object storage: data, user JSON, protected metadata")]
+  P -->|Confirmed upstream mutations only| E["Pilot event routing"]
   E --> W["Celery: generic inventory, validation, merge"]
-  O --> W
-  S["Versioned schemas and policy"] --> A
+  W -->|Authorized reads| P
+  S["Pilot schemas and policy"]
   S --> P
   S --> W
   W --> X["Optional scientific extractors"]
   X --> W
   W --> G["Verified metadata generations"]
-  G --> O
+  G -->|Protected writes| P
   G --> I["Authorized Discovery synchronization"]
   I --> D[("Atlas search index")]
   C --> Q["Discovery API"]
@@ -51,12 +51,14 @@ flowchart LR
   Q --> C
 ```
 
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work.
+
 Arrows are logical data/control paths. The shared JSON-LD reader on the Discovery path is a candidate subject to benchmarking, not a selected replacement for full-document Atlas responses. HydroShare exposes current authorization decisions through its API. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. Deploy the pilot and extractor independently. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
 
 | Boundary | Authoritative responsibility |
 | --- | --- |
 | OIDC identity and HydroShare API authorization | Existing identity integration plus resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment and DOI orchestration. A future authorization provider remains under investigation. |
-| S3 proxy | Current rights, short-lived scoped access, schema and field-diff validation for authored JSON, optimistic concurrency and protected namespaces. |
+| Pilot S3 proxy | Current rights, short-lived scoped access, schema and field-diff validation for authored JSON, optimistic concurrency and protected namespaces. |
 | S3-compatible object storage | Data files, authored metadata, protected system and extracted input revisions, immutable manifests, canonical JSON-LD and retained publication dependencies. |
 | Schema and policy registry | Immutable revisions, active tenant/type bindings, reader/transform versions and validated policy rules. |
 | HS Extract / Celery | Generic inventory, optional extraction, validation, precedence, provenance, batching, generation promotion, recovery and status. |
@@ -91,9 +93,9 @@ Use per-resource feature flags and a verified conversion checkpoint. Keep legacy
 
 | Decision | Current position |
 | --- | --- |
-| Storage protocol | Standard S3 operations via existing proxy; no new metadata write API for ordinary file editing. |
+| Storage protocol | Standard S3 operations via pilot proxy forwarding to the production proxy; no new metadata write API for ordinary file editing. |
 | Concurrency | Conditional reads/writes with ETag and exact object revisions; verify backend behavior. ETags are not distributed locks. |
-| Events | Existing Celery and S3 routing; recover duplicate, delayed and missing notifications. |
+| Events | Pilot Celery and local post-success routing; recover duplicate, delayed and missing notifications. |
 | Resource authorization provider | [Keycloak mapping investigation](keycloak-access-control-investigation.md) is an early gate. Compare native and hybrid approaches, retain Django baseline until measured parity and approval. |
 | Search storage | Embedded vs separate/hybrid documents remains benchmark-dependent. See [investigation](discovery-indexing-investigation.md). |
 | Publication | Frozen original snapshot, configurable policy for permitted edits and DOI issuance; preserve current baseline initially. |

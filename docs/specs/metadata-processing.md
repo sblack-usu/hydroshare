@@ -2,6 +2,8 @@
 
 ## Current demonstration scope (December 24, 2026)
 
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work.
+
 HydroShare owns lifecycle operations. Process committed inputs asynchronously through event routing and independent Celery workers. The [proxy](metadata-access-policy.md#write-path-and-audit) validates authored JSON synchronously. Deduplicate by resource, key and revision, reconcile missed or reordered events and exclude generated outputs to prevent recursion. Merge current inputs, conditionally promote a coherent generation and reindex Atlas idempotently. Preserve the prior valid generation under current permissions on failure. Upload, move and delete reconcile groups. For authorized copies, copy authored metadata and data then regenerate derived and system metadata.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
@@ -22,13 +24,15 @@ Turn a burst of file changes into a coherent [metadata generation](metadata-gene
 
 ## Compatibility with existing event routing
 
+Reuse event formats or modules locally. Production routing below is reference material. Test the gap between upstream success and durable local recording by interrupting delivery and reconciling pending operations against confirmed revisions.
+
 At the reviewed upstream revision, [HS Extract tasks](https://github.com/hydroshare/hydroshare/blob/f309edd35c5926006a62dc9e64fcebd63433e3a1/hs_extract/tasks.py) already handle resource user/system sidecars, content user metadata, refresh markers and data events, with transient task retries. The [S3 event router](https://github.com/hydroshare/hydroshare/blob/f309edd35c5926006a62dc9e64fcebd63433e3a1/hs_s3_auth/api/routers/events.py) and [Discovery sync worker](https://github.com/hydroshare/hydroshare/blob/f309edd35c5926006a62dc9e64fcebd63433e3a1/hs_event_s3/tasks.py) already dispatch synchronization on .hsjsonld/dataset_metadata.json; the sync worker also accounts for copies across storage zones. Extend these paths, not a parallel event system. For future production coexistence, retain existing behavior for unmigrated resources; the fresh demo has no legacy path. In migrated resources trigger exactly one logical sync on coherent promotion, not on intermediate generation outputs or duplicate legacy notifications. Test transition and rollback of both paths, including cross-zone copies and removal of the old location.
 
 The extraction task already accepts copy_source in task kwargs and distinguishes same-relative-path copies from renames. The reviewed S3 event router does not declare or forward copy_source. Inspect other event producers, test end-to-end propagation for ordinary and multipart copy operations, and fall back to ordinary extraction when reliable source identity is absent. Do not infer a move based solely on a copy/delete event pair. Existing broker defaults and retries do not establish the new durable pending-state or reconciliation contract; verify the deployed broker and worker configuration.
 
 ## Recovery and operator visibility
 
-On failure retain the last successful output and mark it stale. Show editors pending, failed or complete status with safe diagnostics. Retry transient failures with bounded backoff. Park invalid input for correction. Retry indexing independently of extraction. Reconcile pending batches, expired claims and unacknowledged updates every five minutes by default. Run bounded inventory scans separately to catch missing notifications. Avoid a new distributed lock service.
+On failure retain the last successful output and mark it stale. Show editors pending, failed or complete status with safe diagnostics. Retry transient failures with bounded backoff. Park invalid input for correction. Retry indexing independently of extraction. Reconcile pending batches, expired claims and unacknowledged updates every five minutes by default. For broader coverage, optionally run bounded inventory scans separately to catch missing notifications. Avoid a new distributed lock service.
 
 Maintain per-resource stage status for extraction, validation, merge/promotion and indexing separately. Record input or generation ID, state, last attempt, last success, attempt count and safe error code. Indexing failure does not invalidate successful extraction or merged output. Retain detailed diagnostics for authorized operators; editors see only safe resource-specific status.
 

@@ -10,14 +10,16 @@ The following diagrams include future production migration/versioning views. The
 flowchart LR
   V[Mauriel Vue frontend] --> A[Standalone pilot]
   A -->|Mapped OIDC user| H[Existing HydroShare API]
-  V --> S[S3 proxy]
+  V --> S[Pilot S3 proxy]
   C[Ordinary S3 clients] --> S
   S -->|Current rights and lifecycle| H
-  S -->|Validated conditional PUT| O[Object storage]
+  S -->|Validated conditional PUT| U[Production HydroShare S3 proxy]
+  U --> O[Object storage]
+  B[Direct production client] -->|No pilot event guarantee| U
   S -->|Reject without replacement| R[S3 error]
-  O -->|Committed inputs only| Q[Event routing and Celery]
+  S -->|Confirmed upstream success| Q[Event routing and Celery]
   Q --> X[Independent extraction and merge]
-  X -->|Conditional promotion| O
+  X -->|Protected output via pilot proxy| S
   X -->|Promoted generation| D[Atlas derived index]
   A -->|Filter by current access| D
 ```
@@ -37,8 +39,8 @@ flowchart TB
   end
   subgraph TARGET["Proposed extensions"]
     F["HydroShare lifecycle and authorization API"]
-    KC["Keycloak identity"] --> F --> G["Proxy: scoped access, field policy, conditional writes"]
-    G --> H["File-based authored metadata and content"]
+    KC["Keycloak identity"] --> F --> G["Pilot proxy: scoped access, field policy, conditional writes"]
+    G --> UP[Production S3 proxy] --> H["File-based authored metadata and content"]
     H --> I["Generic processing and optional extractors"]
     I --> J["Coherent generations, provenance and manifests"]
     J --> K["Schema-based landing page"]
@@ -56,34 +58,38 @@ sequenceDiagram
   actor Editor
   participant UI as Vue frontend or S3 CLI
   participant Auth as HydroShare API
-  participant Proxy as S3 proxy
-  participant Store as Object storage
+  participant Proxy as Pilot S3 proxy
+  participant Store as Production HydroShare S3 proxy
   participant Q as Celery event path
   Editor->>UI: Open resource and edit
   UI->>Auth: Request short-lived scoped access
   Auth-->>UI: Grant for permitted paths / actions
-  UI->>Proxy: GET schema, current authored JSON and ETag
+  UI->>Proxy: GET current authored JSON and ETag
   Proxy->>Auth: Resolve current access and policy
   Proxy->>Store: Read authorized objects
-  Store-->>UI: JSON and ETag (via proxy)
+  Store-->>Proxy: Authorized JSON and ETag
+  Proxy-->>UI: JSON and ETag
   UI->>UI: Render schema, validate pending edits
   UI->>Proxy: PUT user JSON with If-Match
   Proxy->>Auth: Recheck rights and publication state
   Proxy->>Proxy: Verify field diff, schema and policy
-  alt Allowed and matching revision
-    Proxy->>Store: Conditional write
-    Store-->>Proxy: New revision
-    Proxy-->>UI: Success and ETag
-    Store->>Q: Committed input event only
-  else Denied or invalid
+  alt Denied or invalid locally
     Proxy-->>UI: S3 error, previous object unchanged
-  else Stale ETag
-    Proxy-->>UI: Precondition failed
-    UI->>UI: Retain unsaved edits for reconciliation
+  else Locally valid
+    Proxy->>Store: Scoped conditional PUT
+    alt Upstream confirms commit
+      Store-->>Proxy: New revision
+      Proxy->>Q: Durably record pilot input event
+      Proxy-->>UI: Success and ETag
+    else Upstream rejects
+      Store-->>Proxy: Denial or precondition failure
+      Proxy-->>UI: S3 error, no event
+      UI->>UI: Retain pending edits
+    end
   end
 ```
 
-First writes use If-None-Match: *. An ordinary S3 client uses the same proxy checks. Validate at processing time independently. See [access](metadata-access-policy.md) and [landing page](resource-landing-page.md).
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. Verify crash recovery and uncertain outcomes at the linked checkpoints. First writes use If-None-Match: *. An ordinary S3 client uses the same proxy checks. Validate at processing time independently. See [access](metadata-access-policy.md) and [landing page](resource-landing-page.md).
 
 ## 3. Metadata composition and provenance
 
@@ -112,7 +118,7 @@ Editable scalars favor explicit user values until reset; protected fields are sy
 
 ```mermaid
 flowchart TD
-  S["S3 mutation or approved policy/schema change"] --> P["Persist pending revision and affected paths"]
+  S["Confirmed pilot mutation or approved policy/schema change"] --> P["Persist pending revision and affected paths"]
   P --> B["Coalesce: 10 s quiet or 60 s max by default"]
   B --> C["Worker claims batch with recoverable lease"]
   C --> R["Resolve current objects, exact input revisions"]

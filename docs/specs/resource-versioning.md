@@ -2,6 +2,8 @@
 
 ## Current demonstration scope (December 24, 2026)
 
+For the [pilot](thin-slice.md#pilot-proxy-boundary), use existing HydroShare lifecycle APIs. Publication via the production UI can bypass pilot event capture. Validate cross-UI consistency, freeze coordination and recovery before promising atomic publication. Never derive publication authority from pilot metadata.
+
 Full resource series, draft chains and merge/version workflows are future scope. Demo retains stable identity, metadata revisions, configurable publication validation/publisher, immutable publication snapshot and existing publication guarantees. Copy creates independent resource with lineage and regenerates derived/system metadata.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.

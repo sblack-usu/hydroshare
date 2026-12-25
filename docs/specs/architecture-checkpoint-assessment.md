@@ -39,10 +39,10 @@ flowchart TD
   P --> W[Celery extraction]
   Core --> DB[Pilot state only]
   Core --> H[HydroShare API]
-  Core --> Proxy[S3 proxy validation] --> S[Object storage]
-  S -->|Committed inputs| W
+  Core --> Proxy[Pilot S3 validation] --> U[Production S3 proxy] --> S[Object storage]
+  Proxy -->|Confirmed upstream inputs| W
   W --> M[Merge and validate metadata]
-  S --> M
+  Proxy -->|Authorized inputs| M
   M --> J[Canonical resource JSON in object storage]
   J --> A[Atlas derived index]
   J --> V[Vue landing page and exports]
@@ -53,6 +53,8 @@ flowchart TD
   Core --> V
   Core --> D
 ```
+
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work.
 
 ## Demonstration profiles and acceptance
 

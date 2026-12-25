@@ -52,6 +52,8 @@ Provisional investigation effort: **7–12 engineer-days**, outside the eight-wo
 
 A series groups resource versions. Each version can have many metadata generations. A generation pins input revisions and schema and policy versions. A file manifest freezes a version's inventory. A generation manifest describes one metadata result. The stable current pointer selects the last verified result. Publishing a resource freezes its original snapshot. Promoting a metadata generation does not publish a resource or mint a DOI.
 
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. Keep schema validation, metadata processing, extraction and Discovery local to the pilot. Use only OIDC, existing HydroShare APIs/access control and the upstream S3 proxy for production integration.
+
 For the fresh demo, start with existing HydroShare IDs, schema and policy contracts. Deliver one complete path from a conditional metadata edit through provenance, processing and an authorized Discovery update. Verify proxy conditional writes, exact object generation reads, retention protection and browser ETag access early. Implement publication snapshots against these contracts. Full series version creation and shadow migration belong to future production adoption. Design the public API in parallel and use the same acceptance fixtures for both client languages.
 
 ## Retention boundary and remaining decisions

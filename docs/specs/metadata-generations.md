@@ -2,7 +2,7 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-Apply provenance and immutable generations to the existing HydroShare resource ID, without legacy aggregation or full resource-series implementation. User descriptive fields override extracted values; protected system fields remain authoritative. After proxy acceptance, retain the previous valid merged generation under current access rules until successful conditional promotion. Pin schema versions and preserve publication snapshot; canonical vocabulary configurable, schema.org default.
+Apply provenance and immutable generations to the existing HydroShare resource ID, without legacy aggregation or full resource-series implementation. User descriptive fields override extracted values; protected system fields remain authoritative. After confirmed upstream success through the [pilot proxy](thin-slice.md#pilot-proxy-boundary), retain the previous valid merged generation under current access rules until successful conditional promotion. Do not assume events cover direct production writes. Verify that only pilot services can promote computed outputs. Pin schema versions and preserve publication snapshot; canonical vocabulary configurable, schema.org default.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

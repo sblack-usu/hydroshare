@@ -18,9 +18,22 @@ Authenticate existing HydroShare users using OpenID Connect (OIDC). HydroShare r
 
 Keep pilot file-based metadata and indexes separate from legacy production metadata. Use designated test resources for mutations and publication; do not change unrelated production resources. Extraction services run independently of both applications, receive asynchronous file-change jobs, read files through authorized S3 access and produce revision-aware extraction results for merging. Reuse existing extraction modules and event infrastructure where supported, without requiring shared Django models or database access. Validate event delivery and service credentials during implementation.
 
+## Pilot proxy boundary
+
+Point Vue and ordinary S3 clients at a standalone S3-compatible pilot proxy. It checks access, validates authored writes locally and forwards authorized operations to the existing production HydroShare S3 proxy, preserving upstream denials and conditional semantics. Production integration is limited to OIDC, existing HydroShare APIs and access control, and that S3 proxy. Keep production unchanged wherever possible. Do not add a pilot endpoint, rely on production descriptive metadata or require production event feeds. The pilot owns all file-based metadata, schemas and validation, merge, independent extraction and Discovery.
+
+Only successful input mutations through the pilot proxy are guaranteed pilot events. Writes sent directly to the production S3 proxy bypass pilot validation and event capture. They may leave pilot views stale. Full production coverage is outside this slice. Future reconciliation could compare authorized revisions and schedule missed work.
+
+### Integration checkpoints
+
+- Demonstrate how OIDC identities map to scoped upstream S3 credentials and signed requests. Test delegated reads and writes, permission revocation during a session, expired credentials and upstream denials. Fail closed when current authority is uncertain.
+- Verify reserved keys are available without collisions or legacy side effects. Prove service-only write protection for computed metadata, manifests and snapshots even against direct upstream clients. If unavailable, isolate pilot objects in protected pilot storage or record the blocker before enabling writes.
+- Prove durable delivery across a crash between upstream commit and local enqueue. Test recoverable intent, revision verification after ambiguous responses and idempotent replay. Never emit for rejected or unconfirmed writes.
+- Compare Vue with the production UI before and after sharing changes and publication through either path. Test a concurrent edit during publication. Recheck lifecycle and input revisions before snapshotting, expose divergence and stop on uncertain state. Record any inability to coordinate a freeze or recover partial completion.
+
 ## Authored metadata round trip
 
-Vue and ordinary S3 clients write author-controlled JSON directly through the HydroShare S3 proxy to designated keys such as `.hsmetadata/user_metadata.json` in isolated pilot storage. No user metadata API is required. Enforce the [synchronous write contract](metadata-access-policy.md#write-path-and-audit) before commit, including on alternate paths. Reject invalid requests with S3 errors and preserve the previous authored object. Return the committed ETag without waiting for extraction or indexing.
+Vue and ordinary S3 clients write author-controlled JSON through the pilot S3 proxy to designated keys such as `.hsmetadata/user_metadata.json` in isolated pilot storage. No user metadata API is required. Enforce the [synchronous write contract](metadata-access-policy.md#write-path-and-audit) before commit, including on alternate paths. Reject invalid requests with S3 errors and preserve the previous authored object. Return the committed ETag without waiting for extraction or indexing.
 
 Only committed input changes trigger asynchronous work. Deduplicate by resource, key and input revision, reconcile against current inputs and ignore generated outputs. Keep serving the previous valid merged generation under current permissions until conditional promotion succeeds, then reindex Atlas idempotently.
 
@@ -28,7 +41,7 @@ Only committed input changes trigger asynchronous work. Deduplicate by resource,
 
 1. Establish the lightweight resource representation using existing HydroShare resource identifiers and API-based authorization. Use local persistence only for pilot-specific state if needed, not as an independent authority for HydroShare resources or permissions. Remove legacy aggregation dependencies from the generic application and worker build. Adapt S3 authorization behind a provider-neutral contract.
 2. Register a generic resource JSON Schema and a hydrology GeoTIFF content schema through version-controlled configuration. Pin schema versions. The generic image must not import or install scientific extractors.
-3. Select existing HydroShare resources or create designated test resources through its API; store authored/system JSON in isolated pilot object storage, referencing HydroShare identity, owner and visibility. Upload through the authorized S3 layer. Use existing event routing and Celery to schedule asynchronous processing.
+3. Select existing HydroShare resources or create designated test resources through its API; store authored/system JSON in isolated pilot object storage, referencing HydroShare identity, owner and visibility. Upload through the authorized S3 layer. Use pilot-local event routing and Celery to schedule asynchronous processing.
 4. Adapt one existing GeoTIFF extractor to the configured registry. Record file identity and input revision, spatial extent and available raster metadata. Merge user, system and extracted values using explicit precedence; protect system fields, record field provenance, retain revisions and conditionally promote a coherent generation. Repeated events must be idempotent.
 5. Adapt the Vue landing page to render the merged JSON and schema-driven editing. Save authored fields with conditional writes. Add a minimal authorized GeoTIFF map preview through the hydrology plugin only. Generic profile supports ordinary file upload/download without the plugin.
 6. Synchronize coherent metadata to Atlas. Configure generic title/keyword search and one hydrology spatial filter from package configuration. Return resource-level results. Enforce current visibility independently of index lag.
@@ -44,9 +57,11 @@ Only committed input changes trigger asynchronous work. Deduplicate by resource,
 
 ## Client acceptance checks
 
-On a designated draft, use an ordinary S3 CLI (for example AWS CLI s3api against the proxy) to GET authored JSON and its ETag, then PUT a valid edit with If-Match. Open the same resource in the built Vue frontend, confirm the edit, save another change through JSON Forms and verify the new JSON and ETag from the CLI. Inspect Vue network traffic for conditional S3 writes without a metadata save endpoint. Verify a stale CLI edit fails and Vue preserves pending edits on a competing write.
+On a designated draft, use an ordinary S3 CLI (for example AWS CLI s3api against the pilot proxy) to GET authored JSON and its ETag, then PUT a valid edit with If-Match. Open the same resource in the built Vue frontend, confirm the edit, save another change through JSON Forms and verify the new JSON and ETag from the CLI. Inspect Vue network traffic for conditional S3 writes without a metadata save endpoint. Verify a stale CLI edit fails and Vue preserves pending edits on a competing write.
 
 Test malformed JSON, schema violations, protected fields, revoked access and alternate upload routes. Confirm S3 errors, unchanged authored bytes and ETag, and no accepted event for rejected requests. Delay and replay accepted events, verify the previous authorized generation remains readable, and confirm convergence on one current generation and matching Discovery result without a processing loop. Exercise both profiles from the same core.
+
+Trace the authorized request across both proxies on an approved test fixture. Simulate a direct upstream write and verify the pilot makes no freshness guarantee for it. Exercise the integration checkpoints above before claiming end-to-end support.
 
 ## Acceptance gates
 

@@ -4,7 +4,9 @@
 
 The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page.
 
-Vue and ordinary S3 clients use GetObject and conditional PutObject for authorized authored JSON under the [proxy contract](metadata-access-policy.md#write-path-and-audit). No metadata save API or generated client is required. Return S3 errors before accepting invalid edits. Committed object events drive asynchronous regeneration and indexing. Test both clients against the [same resource](thin-slice.md#client-acceptance-checks).
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. No pilot-specific production endpoint or production descriptive metadata dependency is permitted.
+
+Vue and ordinary S3 clients use GetObject and conditional PutObject for authorized authored JSON under the [proxy contract](metadata-access-policy.md#write-path-and-audit). No metadata save API or generated client is required. Return S3 errors before accepting invalid edits. Pilot post-success events drive asynchronous regeneration and indexing. Test both clients against the [same resource](thin-slice.md#client-acceptance-checks).
 
 Comprehensive OpenAPI rollout, generated clients, series and merge APIs, general plugin endpoints and scientific workflows remain future work.
 

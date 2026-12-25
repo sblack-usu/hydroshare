@@ -4,6 +4,8 @@ Companion: [HS Extract](hs-extract.md), [Landing page](resource-landing-page.md)
 
 ## Current demonstration scope (December 24, 2026)
 
+Pilot Discovery uses its own index and merged generations, independent of production descriptive metadata. The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work. Always recheck current HydroShare visibility even when the index is stale.
+
 For the demo, generic fields and domain-specific fields, labels, filters and facets are registered through version-controlled schema/package configuration. Atlas remains required; scientific fields are enabled only with the relevant package. Queries/facets execute in Atlas; individual resource documents may be cached. No legacy aggregation queries.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
