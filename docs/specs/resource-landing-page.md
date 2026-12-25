@@ -5,7 +5,7 @@ Companion: [HS Extract](hs-extract.md), [Discovery](discovery-content-metadata.m
 
 ## Current demonstration scope (December 24, 2026)
 
-Adopt Mauriel's confirmed 6016-dedicated-landing-page Vue/S3 implementation pending reproducible build, including local cznet-vue-core dependency. Separate HydroShare/schema.org assumptions into configured schemas and domain components. Hydrology package supplies GeoTIFF/shapefile maps, CSV plots and NetCDF previews. No legacy aggregation endpoints.
+Use [Mauriel’s Vue frontend](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page) as the required starting point for both profiles on the same core. Reproduce its standalone build early, including the local cznet-vue-core dependency. Reuse S3 I/O, JSON Forms and previews where applicable. Save through the [S3 proxy](metadata-access-policy.md#write-path-and-audit) and retain pending edits on validation or concurrency errors. Verify interoperability with an ordinary S3 CLI using the [client checks](thin-slice.md#client-acceptance-checks). No replacement UI or Django landing page. Separate HydroShare/schema.org assumptions into configured schemas and domain components. The thin slice includes GeoTIFF only. The broader hydrology package supplies GeoTIFF/shapefile maps, CSV plots and NetCDF previews. No legacy aggregation endpoints.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

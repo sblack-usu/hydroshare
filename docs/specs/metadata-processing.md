@@ -2,7 +2,7 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-Use generic Celery lifecycle and extraction tasks, not legacy aggregation tasks. Upload, move and delete reconcile groups; copy authored metadata and data then regenerate derived/system metadata. Ensure idempotency and recovery.
+HydroShare owns lifecycle operations. Process committed inputs asynchronously through event routing and independent Celery workers. The [proxy](metadata-access-policy.md#write-path-and-audit) validates authored JSON synchronously. Deduplicate by resource, key and revision, reconcile missed or reordered events and exclude generated outputs to prevent recursion. Merge current inputs, conditionally promote a coherent generation and reindex Atlas idempotently. Preserve the prior valid generation under current permissions on failure. Upload, move and delete reconcile groups. For authorized copies, copy authored metadata and data then regenerate derived and system metadata.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

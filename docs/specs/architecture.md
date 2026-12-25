@@ -6,7 +6,7 @@ Status: proposed design for [architecture checkpoint #6650](https://github.com/h
 
 ## Current demonstration decisions (December 24)
 
-The [checkpoint assessment and source investigation](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions) supersede conflicting pilot assumptions below. Fresh deployment, no legacy aggregation models or scientific dependencies in generic core; file-based content types replace aggregations. Adopt Mauriel's Vue/S3 frontend pending build. Retain Django authorization with a lightweight resource identity and provider-neutral contract; adapt S3 authorization SQL and replace legacy lifecycle tasks. PostgreSQL first; Keycloak, migration and full resource versioning are separate tracks. Existing migration sections describe future production adoption, not demo prerequisites.
+The [checkpoint assessment and source investigation](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions) supersede conflicting pilot assumptions below. Fresh deployment, no legacy aggregation models or scientific dependencies in generic core; file-based content types replace aggregations. The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page. Build [Mauriel’s Vue frontend](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page) first and verify [conditional S3 editing](thin-slice.md#client-acceptance-checks). PostgreSQL first; Keycloak, migration and full resource versioning are separate tracks. Existing migration sections describe future production adoption, not demo prerequisites.
 
 The demo uses exactly two profiles (general research and hydrology). File changes may be reflected in descriptive metadata after a short asynchronous processing delay; authorization must remain current. Demonstrate configurable Discovery without formal performance targets. Compare equivalent HydroShare deployments and the small-repository cost floor; document storage protection options without implementing new redundancy tiers. See [resolved evaluation scope](architecture-checkpoint-assessment.md#resolved-evaluation-scope-december-24).
 
@@ -22,12 +22,12 @@ The existing 4.x system provides S3-backed storage, direct authorized file acces
 
 ```mermaid
 flowchart LR
-  C["Web UI and standard S3 clients"] --> A["Django lifecycle / authorization baseline"]
+  C["Web UI and standard S3 clients"] --> A["Existing HydroShare lifecycle and permissions API"]
   K["Keycloak identity"] --> A
   A --> P["S3 authorization proxy"]
   C -->|"Scoped S3 reads and writes"| P
   P --> O[("Object storage: data, user JSON, protected metadata")]
-  P --> E["Existing S3 event routing"]
+  O -->|Committed inputs only| E["Existing S3 event routing"]
   E --> W["Celery: generic inventory, validation, merge"]
   O --> W
   S["Versioned schemas and policy"] --> A
@@ -51,11 +51,11 @@ flowchart LR
   Q --> C
 ```
 
-Arrows are logical data/control paths. The shared JSON-LD reader on the Discovery path is a candidate subject to benchmarking, not a selected replacement for full-document Atlas responses. The diagram retains Django as the **authorization baseline**, not the selected final provider. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. The diagram does not mandate new independently hosted services. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
+Arrows are logical data/control paths. The shared JSON-LD reader on the Discovery path is a candidate subject to benchmarking, not a selected replacement for full-document Atlas responses. HydroShare exposes current authorization decisions through its API. Keycloak supplies existing identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates moving membership/sharing and authorization decisions to Keycloak or a hybrid provider, before choosing a target. Deploy the pilot and extractor independently. Read current permissions at the access boundary; the search index is derivative, not the source of permissions.
 
 | Boundary | Authoritative responsibility |
 | --- | --- |
-| Keycloak identity and Django baseline authorization | Existing identity integration plus resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment and DOI orchestration. A future authorization provider remains under investigation. |
+| OIDC identity and HydroShare API authorization | Existing identity integration plus resource identity, resource series/version relationship, lifecycle state, sharing, group membership, policy assignment and DOI orchestration. A future authorization provider remains under investigation. |
 | S3 proxy | Current rights, short-lived scoped access, schema and field-diff validation for authored JSON, optimistic concurrency and protected namespaces. |
 | S3-compatible object storage | Data files, authored metadata, protected system and extracted input revisions, immutable manifests, canonical JSON-LD and retained publication dependencies. |
 | Schema and policy registry | Immutable revisions, active tenant/type bindings, reader/transform versions and validated policy rules. |

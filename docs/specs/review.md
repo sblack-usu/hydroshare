@@ -2,7 +2,7 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-The architectural demo scope is now agreed: fresh generic and hydrology profiles on Cloud Run, Terraform/CI/CD, PostgreSQL first, Django authorization, Atlas, four scientific formats and plugin visualizations. Mauriel's branch is confirmed by the architect. No legacy aggregations, migration, Keycloak authorization migration or production hardening gate. Remaining questions are validation (generic-only build, frontend integration, S3 authorization and lifecycle parity), measured costs, archive-only evidence and stakeholder review; earlier pilot questions below apply to future production adoption.
+The architectural demo scope is now agreed: fresh generic and hydrology profiles on Cloud Run, Terraform/CI/CD, PostgreSQL first, HydroShare API authorization, Atlas, four scientific formats and plugin visualizations. Mauriel's branch is confirmed by the architect. No legacy aggregations, migration, Keycloak authorization migration or production hardening gate. Remaining questions are validation (generic-only build, frontend integration, S3 authorization and lifecycle parity), measured costs, archive-only evidence and stakeholder review; earlier pilot questions below apply to future production adoption.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
@@ -13,7 +13,7 @@ The package has useful foundations: it separates the existing system from the pr
 
 ## Current demonstration scope (December 24, 2026)
 
-Resolved: Mauriel's frontend, no legacy aggregations, lightweight resource identity with Django authorization and adapted S3 authorization, generic-only packaging, optional scientific plugins, migration and Keycloak deferred. Remaining evidence: builds, dependency graph, lifecycle/access parity, actual costs, archive-only findings and team review.
+Resolved: Mauriel's frontend, no legacy aggregations, existing HydroShare IDs and API permissions with [validated S3 writes](metadata-access-policy.md#write-path-and-audit), generic-only packaging, optional scientific plugins, migration and Keycloak deferred. Remaining evidence: builds, dependency graph, lifecycle/access parity, actual costs, archive-only findings and team review.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

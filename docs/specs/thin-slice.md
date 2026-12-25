@@ -8,15 +8,21 @@ Prove the riskiest architectural boundaries with a small working vertical slice:
 
 ## Scope
 
-Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Use Mauriel's Vue/S3 frontend as the starting point, subject to a reproducible build.
+Use two configurations of the same core: generic research and hydrology. For this increment, implement only one scientific content type (GeoTIFF, reusing HS Extract and a simple map preview). The other three scientific types remain in the broader demonstration. Start from [Mauriel’s Vue frontend](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page) on upstream `hydroshare/hydroshare` branch `6016-dedicated-landing-page`. First reproduce a standalone build including cznet-vue-core. Record the revision and any blockers. Adapt its S3 I/O, JSON Forms and previews where applicable. Do not substitute a new frontend or Django landing page.
 
 ## Deployment and authorization boundary
 
 The pilot is a standalone application, not a refactor or deployment inside HydroShare. Reuse existing code and modules where practical, but independently build and deploy the application and extraction services. Point the pilot at existing HydroShare users, resources and files through supported interfaces; do not require a resource migration or direct access to HydroShare's Django database.
 
-Authenticate existing HydroShare users using OpenID Connect (OIDC). HydroShare remains authoritative for resource identity, ownership, sharing, visibility and access decisions through its existing API. OIDC establishes identity, not resource permissions. Use appropriately scoped credentials for API and S3 access; validate the identity mapping and available permission and lifecycle endpoints during implementation. Do not duplicate the authorization database. Enforce current HydroShare permissions server-side for metadata reads/writes, file access, previews, Discovery and publication; fail closed when authorization cannot be established. Document missing API capabilities as findings rather than bypassing them.
+Authenticate existing HydroShare users using OpenID Connect (OIDC). HydroShare remains authoritative for resource identity, ownership, sharing, visibility and access decisions through its existing API. OIDC establishes identity, not resource permissions. Use appropriately scoped credentials for API and S3 access; validate the identity mapping and available permission and lifecycle endpoints during implementation. Do not create parallel Django resource records or duplicate the authorization database. Enforce current HydroShare permissions server-side for metadata reads/writes, file access, previews, Discovery and publication; fail closed when authorization cannot be established. Document missing API capabilities as findings rather than bypassing them.
 
 Keep pilot file-based metadata and indexes separate from legacy production metadata. Use designated test resources for mutations and publication; do not change unrelated production resources. Extraction services run independently of both applications, receive asynchronous file-change jobs, read files through authorized S3 access and produce revision-aware extraction results for merging. Reuse existing extraction modules and event infrastructure where supported, without requiring shared Django models or database access. Validate event delivery and service credentials during implementation.
+
+## Authored metadata round trip
+
+Vue and ordinary S3 clients write author-controlled JSON directly through the HydroShare S3 proxy to designated keys such as `.hsmetadata/user_metadata.json` in isolated pilot storage. No user metadata API is required. Enforce the [synchronous write contract](metadata-access-policy.md#write-path-and-audit) before commit, including on alternate paths. Reject invalid requests with S3 errors and preserve the previous authored object. Return the committed ETag without waiting for extraction or indexing.
+
+Only committed input changes trigger asynchronous work. Deduplicate by resource, key and input revision, reconcile against current inputs and ignore generated outputs. Keep serving the previous valid merged generation under current permissions until conditional promotion succeeds, then reindex Atlas idempotently.
 
 ## Implementation
 
@@ -35,6 +41,12 @@ Keep pilot file-based metadata and indexes separate from legacy production metad
 - In the hydrology profile, upload a small GeoTIFF, observe asynchronous extraction, inspect its spatial metadata and map, override an editable extracted value, and find it through a spatial filter.
 - Reprocess the file and verify the override survives. Revoke public access and verify search, direct file access and preview cannot expose the resource even with stale index entries.
 - Publish a separate test resource and verify its metadata snapshot remains immutable. Delete a file from a draft and verify derived metadata is reconciled.
+
+## Client acceptance checks
+
+On a designated draft, use an ordinary S3 CLI (for example AWS CLI s3api against the proxy) to GET authored JSON and its ETag, then PUT a valid edit with If-Match. Open the same resource in the built Vue frontend, confirm the edit, save another change through JSON Forms and verify the new JSON and ETag from the CLI. Inspect Vue network traffic for conditional S3 writes without a metadata save endpoint. Verify a stale CLI edit fails and Vue preserves pending edits on a competing write.
+
+Test malformed JSON, schema violations, protected fields, revoked access and alternate upload routes. Confirm S3 errors, unchanged authored bytes and ETag, and no accepted event for rejected requests. Delay and replay accepted events, verify the previous authorized generation remains readable, and confirm convergence on one current generation and matching Discovery result without a processing loop. Exercise both profiles from the same core.
 
 ## Acceptance gates
 

@@ -2,13 +2,13 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-For the demo, Django remains authoritative for permissions around a lightweight resource identity; S3 authorization adapts its direct SQL behind a provider-neutral contract. Preserve user/group grants, quota, immutability and visibility semantics. Test current authorization across files, search, cache and derived previews; Keycloak migration is deferred.
+The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page. Preserve user/group grants, quota, immutability and visibility semantics. Test current authorization across files, search, cache and derived previews; Keycloak migration is deferred.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
 ## Authority
 
-The current design baseline uses Django to resolve current tenant, resource access, group membership, role and publication state. Keycloak already provides identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates whether resource-sharing decisions can move to Keycloak or a hybrid provider. This is not a commitment to retain Django as the final authorization authority. Keep the logical action and field-policy contract independent of the selected access-decision provider. Repository lifecycle and protected namespace enforcement remain mandatory. Centrally managed, immutable JSON policy revisions narrow that authority. Resources reference policy IDs. Tenant defaults bound resource overrides. Deny by default, with any applicable explicit deny taking precedence. Only authorized administrators can activate a validated revision. Retain prior policy revisions for audit.
+HydroShare resolves through its API the current tenant, resource access, group membership, role and publication state. Keycloak already provides identity integration; the [hs_access_control mapping investigation](keycloak-access-control-investigation.md) evaluates whether resource-sharing decisions can move to Keycloak or a hybrid provider. This is not a commitment to retain Django as the final authorization authority. Keep the logical action and field-policy contract independent of the selected access-decision provider. Repository lifecycle and protected namespace enforcement remain mandatory. Centrally managed, immutable JSON policy revisions narrow that authority. Resources reference policy IDs. Tenant defaults bound resource overrides. Deny by default, with any applicable explicit deny taking precedence. Only authorized administrators can activate a validated revision. Retain prior policy revisions for audit.
 
 ## Proposed policy contract
 
@@ -42,6 +42,12 @@ Validate against a closed schema. Reject unknown actions, fields, operators, pat
 Start from [HydroShare's documented editing rules](https://help.hydroshare.org/publishing-in-hydroshare/limited-editing-on-published-resources/). Preserve stricter legacy endpoint contracts during migration. Changing publication rules never mutates an existing snapshot.
 
 ## Write path and audit
+
+The primary edit interface for Vue and ordinary S3 clients is PutObject through the S3 proxy. Allow only designated authored keys such as `.hsmetadata/user_metadata.json` under the authorized pilot prefix. Normalize paths before policy checks. Require If-None-Match: * on creation and If-Match with the current ETag on replacement. Before accepting a write, synchronously parse the complete JSON, validate the pinned schema and enforce the checks below. A successful response identifies the committed object, not completion of regeneration.
+
+Return standard S3 XML errors such as InvalidArgument (400) for malformed or schema-invalid JSON, AccessDenied (403) for unauthorized actions or protected field changes and PreconditionFailed (412) for stale conditions. Reject missing required conditions. Leave the previous valid authored object and ETag intact and emit no committed change on rejection.
+
+Deny multipart completion, copy destinations, deletes, presigned writes and other alternate mutations of reserved keys unless equivalent checks cover the final operation and resulting document before visibility. Block direct bucket bypass with storage policy. Keep ordinary data uploads separate. Only trusted services may write protected outputs.
 
 Issue short-lived grants scoped to resource, action and authorized paths. At commit, the proxy checks current rights and publication state, validates the actual server-computed diff against the active policy, validates the resulting document, and conditionally writes against the observed ETag. Coordinate state transitions with publication so an in-flight draft grant cannot bypass a freeze. Require create-only preconditions for first writes. Treat copy, delete and alternate upload paths as writes to the affected targets.
 

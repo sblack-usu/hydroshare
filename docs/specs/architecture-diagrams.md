@@ -4,21 +4,22 @@ Proposed logical views, not production topology. Authorization diagrams show the
 
 ## Current demonstration scope (December 24, 2026)
 
-The following diagrams include future production migration/versioning views. For the fresh demo, omit legacy aggregations, use a lightweight resource identity and Django authorization behind a provider-neutral contract, adapt S3 SQL, and use configured scientific workers only.
+The following diagrams include future production migration/versioning views. The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page. See the [S3 validation contract](metadata-access-policy.md#write-path-and-audit).
 
 ```mermaid
 flowchart LR
-  V[Mauriel Vue frontend] --> A[Generic lifecycle and authorization]
-  A --> P[PostgreSQL operational records]
-  A --> S[S3 access boundary]
-  V --> S
-  S --> O[Object storage]
-  O --> W[Celery generic processing]
-  W --> X[Optional domain plugins]
-  X --> W
-  W --> O
-  W --> D[Atlas derived index]
-  A --> D
+  V[Mauriel Vue frontend] --> A[Standalone pilot]
+  A -->|Mapped OIDC user| H[Existing HydroShare API]
+  V --> S[S3 proxy]
+  C[Ordinary S3 clients] --> S
+  S -->|Current rights and lifecycle| H
+  S -->|Validated conditional PUT| O[Object storage]
+  S -->|Reject without replacement| R[S3 error]
+  O -->|Committed inputs only| Q[Event routing and Celery]
+  Q --> X[Independent extraction and merge]
+  X -->|Conditional promotion| O
+  X -->|Promoted generation| D[Atlas derived index]
+  A -->|Filter by current access| D
 ```
 
 
@@ -35,7 +36,7 @@ flowchart TB
     D --> E["Atlas Discover synchronization"]
   end
   subgraph TARGET["Proposed extensions"]
-    F["Django lifecycle / authorization baseline"]
+    F["HydroShare lifecycle and authorization API"]
     KC["Keycloak identity"] --> F --> G["Proxy: scoped access, field policy, conditional writes"]
     G --> H["File-based authored metadata and content"]
     H --> I["Generic processing and optional extractors"]
@@ -53,8 +54,8 @@ The earlier architecture already supports sidecars and event-based updates; the 
 ```mermaid
 sequenceDiagram
   actor Editor
-  participant UI as Landing page
-  participant Auth as Authorization boundary (Django baseline)
+  participant UI as Vue frontend or S3 CLI
+  participant Auth as HydroShare API
   participant Proxy as S3 proxy
   participant Store as Object storage
   participant Q as Celery event path
@@ -73,9 +74,9 @@ sequenceDiagram
     Proxy->>Store: Conditional write
     Store-->>Proxy: New revision
     Proxy-->>UI: Success and ETag
-    Proxy->>Q: Committed mutation event
+    Store->>Q: Committed input event only
   else Denied or invalid
-    Proxy-->>UI: Authorization or validation error
+    Proxy-->>UI: S3 error, previous object unchanged
   else Stale ETag
     Proxy-->>UI: Precondition failed
     UI->>UI: Retain unsaved edits for reconciliation

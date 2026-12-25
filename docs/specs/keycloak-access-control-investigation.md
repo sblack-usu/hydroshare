@@ -4,7 +4,7 @@ Status: proposed investigation, not a selected authorization backend. Related to
 
 ## Current demonstration scope (December 24, 2026)
 
-Separate future investigation; not a gate for the fresh demo. Retain Django authorization semantics and introduce a provider-neutral contract. Existing ResourceAccess and privilege models reference BaseResource; S3 authorization directly queries legacy tables and needs adaptation. Validate parity and revocation before changing providers.
+Separate future investigation; not a gate for the fresh demo. Use existing HydroShare API decisions for the pilot and introduce a provider-neutral contract. Existing ResourceAccess and privilege models reference BaseResource; S3 authorization directly queries legacy tables and needs adaptation. Validate parity and revocation before changing providers.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 

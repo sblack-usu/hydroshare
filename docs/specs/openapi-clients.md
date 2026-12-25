@@ -2,16 +2,11 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-Existing interfaces needed by Mauriel's frontend, S3 access and the lightweight resource lifecycle remain in scope. New comprehensive OpenAPI/generated-client rollout and general-purpose plugin endpoints or scientific workflows are later work.
+The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page.
 
-See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+Vue and ordinary S3 clients use GetObject and conditional PutObject for authorized authored JSON under the [proxy contract](metadata-access-policy.md#write-path-and-audit). No metadata save API or generated client is required. Return S3 errors before accepting invalid edits. Committed object events drive asynchronous regeneration and indexing. Test both clients against the [same resource](thin-slice.md#client-acceptance-checks).
 
-
-## Current demonstration scope (December 24, 2026)
-
-Production compatibility and generated clients are separate from the demo. Demo needs generic lifecycle, authorization and scoped storage contracts; ordinary editing uses S3. Full series/merge APIs deferred.
-
-See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
+Comprehensive OpenAPI rollout, generated clients, series and merge APIs, general plugin endpoints and scientific workflows remain future work.
 
 ## Future production scope
 

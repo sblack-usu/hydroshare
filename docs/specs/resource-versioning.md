@@ -8,7 +8,7 @@ See [checkpoint decisions and source evidence](architecture-checkpoint-assessmen
 
 ## Future production series model and boundaries
 
-Django owns series membership, immediate predecessor, resource identifiers, publication state, permissions and policy references. Enforce at most one mutable draft per series, including concurrent creation. Each published version has its own stable landing page and citation. Metadata generations can advance independently. Store immutable manifests and snapshots in S3.
+HydroShare (accessed through its API in the pilot) owns series membership, immediate predecessor, resource identifiers, publication state, permissions and policy references. Enforce at most one mutable draft per series, including concurrent creation. Each published version has its own stable landing page and citation. Metadata generations can advance independently. Store immutable manifests and snapshots in S3.
 
 Copy and merge create independent series and histories with structured links to each contributing resource version and, when known, input path and revision. A new version stays in its series and names its predecessor. Preserve citation text for display. Resolve identity using IDs. Never infer source access from permission to read a derivative.
 

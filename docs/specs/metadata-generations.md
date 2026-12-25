@@ -2,7 +2,7 @@
 
 ## Current demonstration scope (December 24, 2026)
 
-Apply provenance and immutable generations to the fresh file-based resource identity, without legacy aggregation or full resource-series implementation. User descriptive fields override extracted values; protected system fields remain authoritative. Pin schema versions and preserve publication snapshot; canonical vocabulary configurable, schema.org default.
+Apply provenance and immutable generations to the existing HydroShare resource ID, without legacy aggregation or full resource-series implementation. User descriptive fields override extracted values; protected system fields remain authoritative. After proxy acceptance, retain the previous valid merged generation under current access rules until successful conditional promotion. Pin schema versions and preserve publication snapshot; canonical vocabulary configurable, schema.org default.
 
 See [checkpoint decisions and source evidence](architecture-checkpoint-assessment.md#december-24-source-investigation-and-decisions). This scope takes precedence over conflicting earlier pilot assumptions below; future production requirements remain documented.
 
