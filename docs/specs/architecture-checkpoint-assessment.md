@@ -1,5 +1,7 @@
 # HydroShare architecture checkpoint and implementation assessment
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 December 24, 2026 — draft for technical and leadership review. Related: [#6650](https://github.com/hydroshare/hydroshare/issues/6650), [existing roadmap](roadmap.md), [architecture](architecture.md). This document records the latest architect discussion and supersedes earlier open POC scope questions where explicitly resolved; detailed designs still require reconciliation.
 
 ## Executive assessment

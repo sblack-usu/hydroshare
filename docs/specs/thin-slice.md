@@ -22,7 +22,7 @@ Keep pilot file-based metadata and indexes separate from legacy production metad
 
 Point Vue and ordinary S3 clients at a standalone S3-compatible pilot proxy. It checks access, validates authored writes locally and forwards authorized operations to the existing production HydroShare S3 proxy, preserving upstream denials and conditional semantics. Production integration is limited to OIDC, existing HydroShare APIs and access control, and that S3 proxy. Keep production unchanged wherever possible. Do not add a pilot endpoint, rely on production descriptive metadata or require production event feeds. The pilot owns all file-based metadata, schemas and validation, merge, independent extraction and Discovery.
 
-Only successful input mutations through the pilot proxy are guaranteed pilot events. Writes sent directly to the production S3 proxy bypass pilot validation and event capture. They may leave pilot views stale. Full production coverage is outside this slice. Future reconciliation could compare authorized revisions and schedule missed work.
+For ordinary S3 changes, only successful mutations through the pilot proxy are guaranteed pilot events. Registration and explicit refresh also enqueue pilot work. Writes sent directly to the production S3 proxy bypass pilot validation and event capture. They may leave pilot views stale. Full production coverage is outside this slice. Future reconciliation could compare authorized revisions and schedule missed work.
 
 ### Integration checkpoints
 
@@ -35,7 +35,7 @@ Only successful input mutations through the pilot proxy are guaranteed pilot eve
 
 Vue and ordinary S3 clients write author-controlled JSON through the pilot S3 proxy to designated keys such as `.hsmetadata/user_metadata.json` in isolated pilot storage. No user metadata API is required. Enforce the [synchronous write contract](metadata-access-policy.md#write-path-and-audit) before commit, including on alternate paths. Reject invalid requests with S3 errors and preserve the previous authored object. Return the committed ETag without waiting for extraction or indexing.
 
-Only committed input changes trigger asynchronous work. Deduplicate by resource, key and input revision, reconcile against current inputs and ignore generated outputs. Keep serving the previous valid merged generation under current permissions until conditional promotion succeeds, then reindex Atlas idempotently.
+Committed input changes trigger asynchronous work. Deduplicate by resource, key and input revision, reconcile against current inputs and ignore generated outputs. Keep serving the previous valid merged generation under current permissions until conditional promotion succeeds, then reindex Atlas idempotently.
 
 ## Implementation
 
@@ -44,16 +44,26 @@ Only committed input changes trigger asynchronous work. Deduplicate by resource,
 3. Select existing HydroShare resources or create designated test resources through its API; store authored/system JSON in isolated pilot object storage, referencing HydroShare identity, owner and visibility. Upload through the authorized S3 layer. Use pilot-local event routing and Celery to schedule asynchronous processing.
 4. Adapt one existing GeoTIFF extractor to the configured registry. Record file identity and input revision, spatial extent and available raster metadata. Merge user, system and extracted values using explicit precedence; protect system fields, record field provenance, retain revisions and conditionally promote a coherent generation. Repeated events must be idempotent.
 5. Adapt the Vue landing page to render the merged JSON and schema-driven editing. Save authored fields with conditional writes. Add a minimal authorized GeoTIFF map preview through the hydrology plugin only. Generic profile supports ordinary file upload/download without the plugin.
-6. Synchronize coherent metadata to Atlas. Configure generic title/keyword search and one hydrology spatial filter from package configuration. Return resource-level results. Enforce current visibility independently of index lag.
+6. Provision a dedicated pilot MongoDB Atlas collection and search index, isolated from production Discovery. Upsert only pilot-processed resources by HydroShare ID after conditional promotion of canonical merged JSON-LD. Vue reads that same canonical generation. Use Atlas for title and keyword queries, facets and the configured hydrology spatial filter. Return resource-level results. Check current HydroShare and applicable source authorization before exposing results, counts, facets, links or previews. Exclude stale generations and fail closed on uncertainty.
 7. Implement private-to-public and public-to-private transitions, file deletion reconciliation and a minimal publication metadata snapshot with pinned schema/input references. Preserve existing publication access and immutability semantics; DOI registration and external DOI-provider integration are out of scope.
 8. Deploy both profiles and independently deployable extraction services from shared Terraform/CI configuration with isolated pilot data and credentials. Use disposable pilot infrastructure alongside HydroShare, with controlled access to existing production resources. Record deployment steps and observed costs; no formal performance targets.
 
-## End-to-end demonstration
+## Managed upload demo
 
 - In the generic profile, create a private resource, upload a text file, edit its title, make it public and find it in Discovery.
 - In the hydrology profile, upload a small GeoTIFF, observe asynchronous extraction, inspect its spatial metadata and map, override an editable extracted value, and find it through a spatial filter.
 - Reprocess the file and verify the override survives. Revoke public access and verify search, direct file access and preview cannot expose the resource even with stale index entries.
 - Publish a separate test resource and verify its metadata snapshot remains immutable. Delete a file from a draft and verify derived metadata is reconciled.
+
+## Reference dataset demo
+
+This second full path uses the same core, Vue frontend and isolated Atlas index. Associate an existing HydroShare resource ID with a pilot-owned manifest after checking edit rights and source registration authority. Record an opaque connection ID and either an allowed bucket and prefix or explicit object keys with optional versions. Never store credentials or signed URLs in manifests, logs, canonical JSON-LD or search. No bucket-zone integration is needed.
+
+1. Seed a local S3 fixture with a small GeoTIFF and an out-of-scope object using a separate setup identity. Record keys, versions and hashes. Give the runtime only scoped List/Get/Head access. Enforce source entitlement as well as HydroShare permission for retrieval and derived views. A shared reader alone cannot authorize a viewer.
+2. Register from Vue. Successful registration automatically queues scoped enumeration, revision-aware extraction, merge, promotion and indexing. Stream source bytes for processing without copying them into HydroShare. Keep authored JSON, outputs and manifests in separate pilot storage. Never write, copy, move or delete source objects.
+3. Open the reference resource in Vue, inspect extracted bounds and authorized preview, then find the same revision via Atlas query, facet and spatial filter. Repeat with explicit references. Deny an out-of-scope key and revoke each authority independently while the index is stale. Verify no result, count, facet, preview or link leaks.
+4. Use the fixture owner to change an object out of band. Show that automatic detection is deferred. Explicit refresh re-enumerates and reconciles changes and removals idempotently. Block publication for mutable references until an immutable version and retention/access policy support reproducibility.
+5. Remove the registration or handle resource removal. Invalidate links and pending work first, then remove only pilot metadata and index entries. Verify no resurrection on replay. Compare the source inventory and hashes against the setup baseline, accounting only for the fixture owner's intentional edit. Audit requests for zero pilot mutations, including copy and delete. Demonstrate the final empty search and unchanged source.
 
 ## Client acceptance checks
 
@@ -64,6 +74,8 @@ Test malformed JSON, schema violations, protected fields, revoked access and alt
 Trace the authorized request across both proxies on an approved test fixture. Simulate a direct upstream write and verify the pilot makes no freshness guarantee for it. Exercise the integration checkpoints above before claiming end-to-end support.
 
 ## Acceptance gates
+
+- Both managed upload and reference registration complete through the actual Vue UI and dedicated Atlas index. Local doubles establish pipeline behavior only.
 
 - A HydroShare user signs in through OIDC and accesses an existing resource without migration or a shared authorization database. Permission changes in HydroShare are enforced by the pilot, including denied access and stale-index cases.
 - Application and extraction services can be deployed and updated independently of HydroShare; extraction completes asynchronously against authorized existing files without changing legacy metadata.

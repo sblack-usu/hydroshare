@@ -20,8 +20,12 @@ flowchart LR
   S -->|Confirmed upstream success| Q[Event routing and Celery]
   Q --> X[Independent extraction and merge]
   X -->|Protected output via pilot proxy| S
-  X -->|Promoted generation| D[Atlas derived index]
-  A -->|Filter by current access| D
+  V --> R[Register manifest or refresh] --> Q
+  X -->|Scoped reads only| SRC[External S3 dataset]
+  X -->|Promoted generation| J[Canonical pilot JSON-LD]
+  J --> D[Pilot Atlas collection and index]
+  J -->|Authorized landing view| A
+  A -->|Query and facets with current HydroShare and source rights| D
 ```
 
 
@@ -118,7 +122,7 @@ Editable scalars favor explicit user values until reset; protected fields are sy
 
 ```mermaid
 flowchart TD
-  S["Confirmed pilot mutation or approved policy/schema change"] --> P["Persist pending revision and affected paths"]
+  S["Registration, refresh, confirmed pilot mutation or approved policy/schema change"] --> P["Persist pending revision and affected paths"]
   P --> B["Coalesce: 10 s quiet or 60 s max by default"]
   B --> C["Worker claims batch with recoverable lease"]
   C --> R["Resolve current objects, exact input revisions"]

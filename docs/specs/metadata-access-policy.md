@@ -1,5 +1,7 @@
 # Metadata access and publication policy
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 ## Current demonstration scope (December 24, 2026)
 
 The [pilot](thin-slice.md) deploys independently alongside HydroShare. Map OIDC identities to existing users. Use HydroShare’s APIs for resource IDs, current permissions, sharing and lifecycle, and its scoped S3 access for files. Reuse modules without sharing Django models or databases. Do not create parallel resource or grant records or a Django landing page. Preserve user/group grants, quota, immutability and visibility semantics. Test current authorization across files, search, cache and derived previews; Keycloak migration is deferred.
@@ -63,3 +65,7 @@ Record allowed and denied decisions with actor, tenant, resource, action, field 
 - Combine an allowed abstract edit with a forbidden author deletion. Reject the entire request. Reject deletion of the last keyword.
 - Race two editors. Only one conditional write succeeds. A direct S3 copy cannot replace a protected manifest.
 - Verify explicit deny precedence, invalid-policy failure and audit redaction for both outcomes.
+
+## Reference access
+
+Require both current HydroShare access and independently verified source entitlement. Keep connection secrets outside manifests and indexes. Restrict runtime to scoped reads, deny arbitrary destinations and withhold derived data when permission cannot be verified. Registration and removal change pilot state only.

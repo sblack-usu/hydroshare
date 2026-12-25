@@ -1,4 +1,6 @@
 # Discovery: scientific content-type and file metadata
+
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Landing page](resource-landing-page.md).
 
@@ -64,3 +66,9 @@ Acceptance: duplicate indexing of the same generation/policy identity has one lo
 ## 10. Shared resource document cache (candidate read path)
 
 The shared-cache proposal keeps queries, ranking, facets, pagination and match computation in Atlas, but returns ordered resource version IDs, indexed generation and policy references, and query-specific match details rather than complete resource JSON-LD solely to render cards. It hydrates authorized results via the same optional Redis resource JSON-LD cache used by the landing page, preserving order, with exact verified S3 generation reads on misses. The initial shared cache is public-safe only. Do not cache query-to-ID lists, facets, pagination or personalized results. Preserve serving-time access checks, aggregate safety and coherent revisions even during index lag or cache failure. Benchmark this whole path against full-document Atlas responses before choosing a read path, including whether ID-based hydration is worthwhile without Redis. See [shared caching](caching.md).
+
+## Pilot query and removal checks
+
+Provision pilot-specific Atlas credentials scoped to the separate collection. Upsert projections from promoted JSON-LD only. Keep the generation and registration revision with the HydroShare ID. Do not crawl production Discovery or import legacy metadata. Resolve current access and active generation before returning any candidate. Restrict Atlas query and facet computation to eligible ID/revision pairs and recheck before delivery. Suppress or recompute aggregates when access changes. Never return raw stale totals, snippets or protected source references.
+
+Tombstone a removed registration before asynchronous cleanup. Reject delayed jobs for retired registrations, purge their pilot documents and links, and verify both text and spatial queries yield no match. Test independent source denial and HydroShare revocation during index lag.

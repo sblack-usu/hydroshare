@@ -1,5 +1,7 @@
 # Architecture package: review findings and questions
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 ## Current demonstration scope (December 24, 2026)
 
 The architectural demo scope is now agreed: fresh generic and hydrology profiles on Cloud Run, Terraform/CI/CD, PostgreSQL first, HydroShare API authorization, Atlas, four scientific formats and plugin visualizations. Mauriel's branch is confirmed by the architect. No legacy aggregations, migration, Keycloak authorization migration or production hardening gate. Remaining questions are validation (generic-only build, frontend integration, S3 authorization and lifecycle parity), measured costs, archive-only evidence and stakeholder review; earlier pilot questions below apply to future production adoption.

@@ -1,5 +1,7 @@
 # HydroShare file-based metadata implementation plan
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 Proposed design · 2026-12-21 · [Architecture checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650)
 
 **Architecture package:** [Target architecture](architecture.md) · [Implementation roadmap](roadmap.md) · [Architecture diagrams](architecture-diagrams.md).

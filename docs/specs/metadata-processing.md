@@ -1,5 +1,7 @@
 # Metadata event processing and reconciliation
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 ## Current demonstration scope (December 24, 2026)
 
 The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work.
@@ -49,3 +51,7 @@ Track oldest pending age, per-stage failures and retries, stuck claims, reconcil
 
 - Fail indexing after a successful merge; retry indexing alone with the same generation. The other stages do not rerun and search does not regress.
 - An authorized operator can inspect and retry a recorded stage; an unauthorized user cannot. Stuck stages and repeated failures trigger alerts linked to the relevant resource and stage.
+
+## Reference jobs
+
+A committed registration or manual refresh enqueues bounded enumeration, extraction, merge and pilot indexing. Deduplicate by registration revision and source version. Check active registration and current access before reading and promoting. Removal invalidates outstanding jobs and retires derived state only. Automatic detection of external changes is deferred.

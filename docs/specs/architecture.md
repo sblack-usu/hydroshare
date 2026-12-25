@@ -1,5 +1,7 @@
 # HydroShare target architecture: file-based metadata
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 Status: proposed design for [architecture checkpoint #6650](https://github.com/hydroshare/hydroshare/issues/6650). This is a synthesis of the detailed specifications, not a deployment description or an approved pilot commitment.
 
 **Companions:** [implementation roadmap](roadmap.md) · [architecture diagrams](architecture-diagrams.md) · [work-package estimates and existing foundations](file-based-metadata.md).
@@ -37,8 +39,10 @@ flowchart LR
   X --> W
   W --> G["Verified metadata generations"]
   G -->|Protected writes| P
+  C --> REG[Reference manifest] --> W
+  W -->|Read-only scoped access| SRC[Existing S3 dataset]
   G --> I["Authorized Discovery synchronization"]
-  I --> D[("Atlas search index")]
+  I --> D[("Pilot Atlas collection and search index")]
   C --> Q["Discovery API"]
   A --> Q
   D --> Q

@@ -1,5 +1,7 @@
 # File-based resource landing page
 
+Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
+
 Status: Proposed design, 2026-12-13
 Companion: [HS Extract](hs-extract.md), [Discovery](discovery-content-metadata.md).
 
@@ -57,3 +59,7 @@ Acceptance: mixed-version resources render correctly; migration review does not 
 ## Shared JSON-LD read cache (agreed)
 
 The landing page and Discovery render from the same reader-facing resource JSON-LD generation. After resolving the authoritative manifest and verifying current access, the existing server-side read path may reuse the shared Redis document cache keyed by tenant, resource version, generation and access/projection identity. On miss or Redis outage, read the exact authorized generation from S3. The initial shared cache is for public-safe documents; private/editor data, conditional edits, inventory and processing status retain their existing authorized paths. No Atlas search is needed to render a landing page. Discovery can warm the landing-page document cache and the reverse is also possible. See [shared caching](caching.md).
+
+## Reference workflow
+
+Offer prefix or explicit key selection for an authorized connection. Show registration progress, source revision, manual refresh and read-only previews. Author edits target pilot storage. Disable source mutations and unsupported publication. Removing a link removes pilot state only. Exercise both paths in the [demo](thin-slice.md#reference-dataset-demo).
