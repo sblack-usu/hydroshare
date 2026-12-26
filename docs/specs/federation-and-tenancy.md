@@ -51,13 +51,22 @@ Prefer home-issued, short-lived credentials bound to subject, audience, tenant, 
 For shared tenants, derive tenant context from authenticated membership and enforce it in database queries, storage policies, signing keys, job queues, cache keys, search, logs, backups and restores. Scope worker identities and quotas per tenant. Compare dedicated stores and indexes with partitioned equivalents using negative isolation tests. Audit the initiating and delegated principals without recording secrets. See [access policy](metadata-access-policy.md) and [identity options](keycloak-access-control-investigation.md).
 
 - **Discovery.** Start with authorized local projections from linked resources. Deduplicate by qualified home/version and preserve distinct local annotations. An alternative is parallel queries to approved home indexes with explicit partial-result indicators. In either model recheck home and local rights before exposing names, snippets, geometry, facets, counts, exports or files. Recompute or suppress aggregates if eligibility changes. Follow the [Discovery contract](discovery-content-metadata.md).
-- **Freshness.** Local proxy events miss independent home writes. Begin with explicit refresh and revision checks. Later compare bounded polling with authenticated home events carrying qualified IDs, revisions and tombstones. Deduplicate, reconcile gaps and reject stale updates after unlinking. Expired grants, unverified identity, offline homes and timeouts fail closed for remote content. Distinguish temporary failure from confirmed deletion internally.
 - **Lifecycle.** Only the home deletes or withdraws the original. On confirmed removal, invalidate derived views, jobs and index entries and retain only permitted audit or citation evidence. A local publication may cite a mutable source as a dependency, without promising reproducibility or continued access. Require immutable versions, checksums, retention and redistribution rights before including remote bytes in a guaranteed [publication snapshot](resource-versioning.md). A licensed local copy would be a new attributed resource.
+
+## Cross-deployment freshness
+
+Direct writes to production or another home bypass the pilot proxy. This future design requires no production changes or upstream event feed.
+
+1. **On resource open**, compare the current authorized object manifest or paginated listing with the last processed manifest. Detect additions, replacements and deletions using keys and version IDs where available, otherwise opaque ETags. ETags are not universal content checksums. Do not download payloads to compute checksums during this check. Confirm deletions only after a complete, authorized comparison.
+2. **Periodically** reconcile registered resources in bounded batches so Discovery catches up without visits. Rate-limit by source, stagger scans, checkpoint pagination and coalesce concurrent refreshes per resource.
+3. **Optionally** subscribe to authenticated upstream events where supported to reduce latency. Treat notifications as hints and retain reconciliation for missed or reordered events.
+
+All three paths enqueue the same [idempotent extraction and reindex workflow](metadata-processing.md) for changed inputs. Deduplicate by qualified resource, key and revision or removal, reject stale work after unlinking and promote only a coherent generation. Show the last good state with last-checked time and a refreshing or stale indicator only while current source permissions are verified. On source outages back off and retry. Never infer deletion from a timeout or partial listing. On revocation or uncertain rights, withhold affected data, previews, search results and facets immediately.
 
 ## Suggested milestones and decisions
 
 1. **Smallest experiment.** Run two isolated local proxies and fixture homes with identical short IDs and different bytes. Configure one trusted route and one read-only link. Verify correct routing, independent local publication during a peer outage, denied access after revocation despite a warm cache, rejection of a chained route and zero remote mutations after unlinking. Record hop counts, decision traces and revocation delay. No production connectivity.
-2. Add one linked Discovery projection and explicit refresh. Test stale facets, reordered events, withdrawal and recovery. Measure access-check latency before evaluating federated queries.
+2. Add one linked Discovery projection, open-time checks and bounded periodic reconciliation. Test stale facets, reordered events, withdrawal and recovery. Measure access-check latency before evaluating federated queries.
 3. Independently test two tenants sharing a deployment, including maliciously mismatched tenant context, worker isolation and tenant-scoped restore. Assess version guarantees before considering cross-site publishing or writes.
 
 **Questions for Scott**
