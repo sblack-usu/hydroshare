@@ -15,6 +15,7 @@ Demo acceptance is functional configurable Discovery in exactly two profiles, no
 This roadmap is the entry point for the formal #6650 assessment, supported by a larger architecture roadmap and detailed designs. It expands beyond file-based metadata into deployment profiles, authorization, operating cost and data protection. It is **not yet a completed assessment**: pilot scope, costs, complete effort and the checkpoint recommendation still need evidence and review.
 
 - **For a quick architectural orientation:** read the [architecture overview](architecture.md), then its [diagram views](architecture-diagrams.md).
+- **Optional future design.** [Federation and shared tenancy](federation-and-tenancy.md) explores independent publishing and authorized remote references outside the current pilot.
 - **For sequencing and estimates:** use the diagram and work packages below. The **62–108 engineer-day subtotal is not the full project estimate**.
 - **For review and discussion:** start with the [review findings and questions](review.md); the [document guide](architecture.md#8-guide-to-the-specifications) links to every detailed proposal.
 

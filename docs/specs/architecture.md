@@ -79,6 +79,8 @@ Detailed specifications: [landing page](resource-landing-page.md), [HS Extract](
 
 ## 4. Tenant deployment profiles (candidate)
 
+The [future federation and shared tenancy proposal](federation-and-tenancy.md) separates cross-site resource references from isolation within a deployment. Neither is required for the initial thin slice.
+
 | Capability | Generic repository core | Domain-enabled repository |
 | --- | --- | --- |
 | Identity, resources, access, storage, file inventory | Required | Required |
