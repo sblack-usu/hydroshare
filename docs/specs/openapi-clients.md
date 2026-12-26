@@ -41,3 +41,7 @@ Use the S3 proxy for file transfer and metadata reads and writes. Return authori
 First demonstrate search, resource lookup, scoped metadata read, conditional authored update and status polling from both generated clients. Test expired grants, stale ETags, restricted resources and duplicate publish retries. Confirm existing hsclient workflows pass against the adapters without caller changes. Ship an operation mapping and migration examples before inviting opt-in adoption. Keep legacy routes available during rollback.
 
 Implementation references include hs_rest_api/urls.py, hs_rest_api2/urls.py, hs_rest_api2/views/metadata.py and [hsclient](https://github.com/hydroshare/hsclient). The exact URL prefix, generator versions and package names are implementation choices.
+
+## Deferred idea: Jupyter notebook forms
+
+Outside the initial thin slice, Jupyter widgets could render editable forms from the same [versioned JSON Schemas](schema-registry.md) as the [Vue landing page](resource-landing-page.md). Notebooks would read and write authored JSON through the existing S3-compatible proxy, using its [authorization, synchronous validation and conditional writes](metadata-access-policy.md#write-path-and-audit). Widgets could also generate input forms from the OpenAPI schemas of selected operations in [registered workflow connectors](workflow-connectors.md). No notebook-specific API is needed. Research, implementation, dependencies and prototyping are deferred.
