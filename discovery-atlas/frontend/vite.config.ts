@@ -17,6 +17,10 @@ export default defineConfig(({ mode }) => {
     // envDir: "./",
     resolve: {
       alias: {
+        ...(process.env.VITE_GEO_CORE ? {
+          "@cznethub/cznet-vue-core/styles":process.env.VITE_GEO_CORE+"/index.css",
+          "@cznethub/cznet-vue-core":process.env.VITE_GEO_CORE+"/index.js",
+        } : {}),
         "@/": `${path.resolve(__dirname, "src")}/`,
         // Canonical generated schemas; consume directly instead of copying into src/schemas
         "@hs-schemas/": `${path.resolve(

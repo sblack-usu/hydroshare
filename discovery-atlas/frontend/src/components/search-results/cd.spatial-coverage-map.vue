@@ -8,6 +8,7 @@
 import L from "leaflet";
 import { FullScreen } from "leaflet.fullscreen";
 import "leaflet.fullscreen/dist/Control.FullScreen.css";
+import { offlineGrid } from "../../offline-grid.js";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
@@ -64,6 +65,7 @@ async function initMap() {
       maxBoundsViscosity: 1.0,
     });
 
+    if (import.meta.env.VITE_PILOT_FILES) offlineGrid(L,coverageMap);
     // Opt back in for the deliberate gesture.
     coverageMap.on("fullscreenchange", () => {
       const full = (coverageMap as any).isFullscreen?.();
@@ -129,7 +131,7 @@ async function initMap() {
     const layerControl = L.control.layers(baseMaps, overlayMaps, {
       position: "topright",
     });
-    layerControl.addTo(coverageMap);
+    if (!import.meta.env.VITE_FULL_DEMO) layerControl.addTo(coverageMap);
 
     L.Control.RecenterButton = L.Control.extend({
       onAdd: (_map: L.Map) => {
@@ -173,7 +175,7 @@ async function initMap() {
       .addTo(coverageMap);
 
     // show the default layers at start
-    coverageMap.addLayer(streets);
+    if (!import.meta.env.VITE_FULL_DEMO) coverageMap.addLayer(streets);
     coverageMap.addLayer(leafletMarkers);
   }
 

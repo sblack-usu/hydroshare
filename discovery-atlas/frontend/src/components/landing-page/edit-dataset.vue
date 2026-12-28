@@ -3,6 +3,7 @@
     <v-skeleton-loader v-if="isFetchingMetadata" type="card" />
 
     <template v-if="!isFetchingMetadata && wasLoaded">
+      <v-alert v-if="importedOwner" type="info" variant="tonal">Uploads take effect immediately. Cancel discards only unsaved metadata. <a :href="'/resource-v2/'+sessionInfo.owned">Cancel</a></v-alert>
       <cz-form-composed
         :schema="schema"
         v-model="data"
@@ -160,6 +161,7 @@
                 @click="leaveToLanding"
                 >Back</v-btn
               >
+              <span v-if="fullDemo" role="status">{{ saveStatus }}</span>
               <cd-save-button
                 :errors="errors"
                 :is-valid="isValid"
@@ -472,11 +474,13 @@
                 Content
               </div>
 
+              <p v-if="importedOwner">Add one new root file at a time (10 MiB maximum). Existing files cannot be replaced.</p><p v-else-if="localFiles">Local pilot uploads · New files up to 10 MiB · References remain read-only</p>
+              <p v-else-if="fullDemo">Referenced files are read-only.</p>
               <!-- Legacy: baseresource.html shows this in edit mode when the
                    resource accepts uploads and is neither published nor
                    pending review (superusers excepted). -->
               <v-alert
-                v-if="!(alerts.isPublished || alerts.reviewPending)"
+                v-if="!fullDemo && !(alerts.isPublished || alerts.reviewPending)"
                 type="info"
                 variant="tonal"
                 density="compact"
@@ -495,7 +499,7 @@
               </v-alert>
 
               <div
-                v-if="!isLoadingFiles"
+                v-if="!isLoadingFiles && !filesFailed"
                 id="fileExplorer"
                 class="my-4"
               >
@@ -504,7 +508,7 @@
                   @update:valid-items="toUpload = $event"
                   :root-directory="rootDirectory"
                   :has-folders="fileExplorerConfig.hasFolders"
-                  :is-read-only="false"
+                  :is-read-only="fullDemo && !localFiles"
                   :show-discard-all="false"
                   :has-file-metadata="() => false"
                   :folder-name-regex="folderNameRegex"
@@ -518,7 +522,7 @@
                   :validate-upload="validateUpload"
                   :delete-file-or-folder="deleteFileOrFolder"
                   :rename-file-or-folder="renameFileOrFolder"
-                  :custom-actions="fileExplorerActions"
+                  :custom-actions="fullDemo ? [] : fileExplorerActions"
                   downloadArchiveHelpText="Download all content as Zipped BagIt Archive"
                   @download="
                     onFileDownload(
@@ -534,7 +538,7 @@
                   </template>
                   <template #append>
                     <div
-                      v-if="!(alerts.isPublished || alerts.reviewPending)"
+                      v-if="!fullDemo && !(alerts.isPublished || alerts.reviewPending)"
                       class="d-flex align-center ga-2 mt-3 text-body-2 text-medium-emphasis"
                     >
                       <v-icon size="16">mdi-upload</v-icon>
@@ -554,7 +558,9 @@
                   :submit="onAddReference"
                 />
 
-                <HsUppy
+                <HsUppy v-if="!fullDemo || localFiles"
+                  :revision="() => authoredETag"
+                  @revision-saved="updateRevision"
                   ref="hsUppyRef"
                   :s3Info="s3Info"
                   :s3Host="s3Host"
@@ -564,6 +570,7 @@
                   @file-uploaded="onUppyFileUploaded"
                 />
               </div>
+              <v-alert v-else-if="filesFailed" type="warning">{{filesDenied ? 'File access denied. Check permissions or sign in again.' : 'File listing unavailable.'}} <v-btn type="button" variant="text" @click="retryInventory">Retry file list</v-btn></v-alert>
               <v-skeleton-loader
                 v-else
                 class="mb-12"
@@ -573,7 +580,7 @@
               <!-- Editable README; see cd.readme-editor.vue. -->
               <cd-readme-editor
                 @update:dirty="readmeDirty = $event"
-                v-if="!isLoadingFiles"
+                v-if="!fullDemo && !isLoadingFiles"
                 id="readme"
                 class="mt-4"
                 :resource-id="resourceId"
@@ -741,7 +748,7 @@
                         >
                         Coverage has validation issues
                       </div>
-                      <cd-spatial-coverage-map :feature="value?.geo" />
+                      <cd-spatial-coverage-map :feature="localFiles && value?.geo ? { '@type': value.geo.box ? 'GeoShape' : 'GeoCoordinates', ...value.geo } : value?.geo" />
                       <v-divider></v-divider>
                       <div class="d-flex align-center flex-wrap ga-2 px-3 py-2">
                         <span
@@ -998,6 +1005,15 @@ interface FormError {
   message: string;
 }
 
+import {inject} from "vue";
+const sessionInfo=inject<any>("pilotSession",null)?.value || {};
+const importedOwner=!!sessionInfo.owned;
+const localFiles = import.meta.env.VITE_PILOT_FILES === "1";
+const fullDemo = import.meta.env.VITE_FULL_DEMO === "1";
+let authoredETag: string | null = null;
+function updateRevision(tag:string){ authoredETag=tag || null }
+const filesFailed=ref(false), filesDenied=ref(false);
+const saveStatus = ref("");
 const route = useRoute();
 const router = useRouter();
 
@@ -1681,7 +1697,7 @@ const config = {
 };
 
 const toUpload = ref<any[]>([]);
-const uploadLimits = ref<UploadLimits>(DEFAULT_UPLOAD_LIMITS);
+const uploadLimits = ref<UploadLimits>(localFiles ? {...DEFAULT_UPLOAD_LIMITS,maxFileSize:10485760} : DEFAULT_UPLOAD_LIMITS);
 // Bytes uploaded since the limits were fetched, so the remaining quota stays current.
 const uploadedBytes = ref(0);
 const uploadQuota = computed(() =>
@@ -1733,7 +1749,7 @@ async function init() {
     resourceId.value = route.params.resourceId as string;
   }
 
-  if (!isLoggedIn.value) {
+  if (!importedOwner && !isLoggedIn.value) {
     // Refresh login state (e.g. just returned from a HydroShare login
     // redirect). S3 access now rides on the session cookies themselves,
     // so there are no credentials to mint.
@@ -1742,7 +1758,7 @@ async function init() {
 
   if (!s3Info.value.bucket) {
     try {
-      const bucket = await User.getResourceBucket(resourceId.value);
+      const bucket = importedOwner ? "pilot-owned" : await User.getResourceBucket(resourceId.value);
       if (bucket) {
         // This page writes the user-editable `.hsmetadata/user_metadata.json`.
         // S3 auth only allows writes under `.hsmetadata/` and `data/contents/`.
@@ -1755,7 +1771,7 @@ async function init() {
   }
 
   startS3Client();
-  loadUploadLimits();
+  if (!fullDemo) loadUploadLimits();
 
   // Load the edit schema. Fields marked `readOnly: true` render disabled;
   // the layout itself is composed directly in the template (no uischema).
@@ -1763,7 +1779,10 @@ async function init() {
   const schemaModule = await import(
     `@hs-schemas/resource_edit_schema.json`
   );
-  if (import.meta.env.DEV) {
+  if (fullDemo) {
+    schema.value = structuredClone(schemaModule.default ?? schemaModule);
+    if (!localFiles) schema.value.properties.spatialCoverage.readOnly = true;
+  } else if (import.meta.env.DEV) {
     // Dev serves from localhost; accept it in url validation (prod stays strict).
     const devSchema = structuredClone(schemaModule.default ?? schemaModule);
     allowLocalhostUrls(devSchema);
@@ -1785,11 +1804,22 @@ async function loadResource() {
     resourceId.value,
     s3Client.value,
     s3Info.value.bucket,
-    `${s3Info.value.prefix}user_metadata.json`,
+    `${s3Info.value.prefix}user_metadata.json`, importedOwner,
   );
 
   if (resource) {
+    filesFailed.value=!!resource.filesFailed;
     data.value = resource.data;
+    if (fullDemo) {
+      authoredETag = resource.etag;
+      const merged = await fetchResource(resourceId.value, s3Client.value, s3Info.value.bucket,
+        resourceId.value + "/.hsjsonld/dataset_metadata.json", true);
+      if (!merged || !authoredETag) throw Error("Missing canonical metadata or ETag");
+      for (const [key, rule] of Object.entries<any>(schema.value.properties)) {
+        if (rule.readOnly && key in merged.data && !["hasPart", "spatialCoverage", "creativeWorkStatus"].includes(key))
+          data.value[key] = merged.data[key];
+      }
+    }
     // @ts-expect-error The key property is generated when the component is initialized
     rootDirectory.value.children = resource.initialStructure;
     buildToc();
@@ -1798,7 +1828,25 @@ async function loadResource() {
     wasLoaded.value = false;
   }
   isFetchingMetadata.value = false;
-  isLoadingFiles.value = false;
+  if(importedOwner && resource){
+    requestAnimationFrame(()=>void retryInventory())
+  } else isLoadingFiles.value = false;
+}
+
+async function retryInventory(){
+  filesFailed.value=false
+  isLoadingFiles.value=true
+  const started=performance.now()
+  try{
+    const files=await readRootFolder(resourceId.value+"/data/contents/",s3Client.value,s3Info.value.bucket)
+    rootDirectory.value.children=files as any
+    performance.measure("Pilot file inventory",{start:started})
+  }catch(err:any){
+    filesFailed.value=true
+    filesDenied.value=err?.$metadata?.httpStatusCode===403
+  }finally{
+    isLoadingFiles.value=false
+  }
 }
 
 // Set readmeFileName (case-insensitive readme.md/readme.txt) and sync the TOC
@@ -2260,22 +2308,34 @@ async function submit() {
     // object straight to S3, so Django never sees the change and nothing
     // advances the timestamp. Without this, "Updated ..." kept reporting the
     // last server-side write no matter how many times the user saved.
-    if (data.value) {
+    if (!fullDemo && data.value) {
       data.value = {
         ...(data.value as Record<string, any>),
         dateModified: new Date().toISOString(),
       };
     }
 
-    const content = JSON.stringify(data.value, null, 2);
+    if (fullDemo && !authoredETag) throw Error("Reload to retrieve the authored revision");
+    const payload = fullDemo ? Object.fromEntries(Object.entries(data.value).filter(
+      ([key]) => schema.value.properties[key] && !schema.value.properties[key].readOnly
+    )) : data.value;
+    const content = JSON.stringify(payload, null, 2);
+    if(importedOwner && (sessionInfo.owned!==resourceId.value || !sessionInfo.editable ||
+      !window.confirm("Save metadata in pilot storage for "+resourceId.value+"? This registers the resource on first save. I agree to use only the pilot to write this resource while editing. No metadata or file changes will be made on HydroShare beta."))) return;
     const command = new PutObjectCommand({
+      ...(importedOwner ? {Metadata: {"pilot-exclusive":resourceId.value}} : {}),
       Bucket: s3Info.value.bucket,
       Key: key,
+      ...(fullDemo ? { IfMatch: authoredETag! } : {}),
       Body: content,
       ContentType: "application/json",
     });
     isSubmitting.value = true;
-    await s3Client.value.send(command);
+    const saved = await s3Client.value.send(command);
+    if (fullDemo) {
+      authoredETag = saved.ETag ?? null;
+      saveStatus.value = "Saved";
+    }
 
     Notifications.toast({
       message: "Changes saved.",
@@ -2287,6 +2347,8 @@ async function submit() {
     // to the read-only view meant re-entering edit and re-scrolling to
     // continue. "Back" is the explicit way out.
   } catch (error: any) {
+    if (fullDemo) saveStatus.value = error.$metadata?.httpStatusCode === 412
+      ? "Conflict. Keep your draft and reload to compare." : "Save failed";
     console.error("Error uploading to S3:", error);
     Notifications.toast({
       title: "Error",

@@ -9,7 +9,7 @@ import AuthRedirect from "@/components/account/auth-redirect.vue";
 export const routes: RouteRecordRaw[] = [
   {
     name: "search",
-    path: "/",
+    path: import.meta.env.VITE_PILOT_HOME === "1" ? "/discover" : "/",
     components: {
       content: CdSearchResults,
       footer: CdFooter,
@@ -72,3 +72,5 @@ export const routes: RouteRecordRaw[] = [
     redirect: { name: "search" },
   },
 ];
+
+if (import.meta.env.VITE_PILOT_HOME === "1") routes.unshift({path:"/",name:"home",components:{}})

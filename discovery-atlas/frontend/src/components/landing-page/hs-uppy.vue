@@ -46,6 +46,7 @@ function cookieUploadPartBytes({
   onProgress,
   onComplete,
   signal,
+  onPilotRevision,
 }: any): Promise<any> {
   if (url == null) {
     return Promise.reject(new Error("Cannot upload to an undefined URL"));
@@ -84,6 +85,7 @@ function cookieUploadPartBytes({
     xhr.addEventListener("load", () => {
       cleanup();
       if (xhr.status < 200 || xhr.status >= 300) {
+        if(onPilotRevision) uppyInstance?.info(xhr.status===412 ? "Name exists or resource changed. Reload and choose a new name." : xhr.status===400 ? "Check the imported metadata and file size before uploading." : "Upload could not be verified. Check access and reload before retrying.", "error", 9000);
         const error = new Error("Non 2xx") as Error & { source: unknown };
         error.source = xhr;
         reject(error);
@@ -91,6 +93,7 @@ function cookieUploadPartBytes({
       }
       onProgress?.({ loaded: size, lengthComputable: true });
       const etag = xhr.getResponseHeader("ETag") ?? "";
+      onPilotRevision?.(etag);
       onComplete?.(etag);
       resolve({ ETag: etag });
     });
@@ -109,6 +112,7 @@ function cookieUploadPartBytes({
 const props = withDefaults(
   defineProps<{
     s3Info: { prefix: string; bucket: string };
+    revision?: () => string | null;
     s3Host?: string;
     /**
      * S3 key prefix that user-uploaded files should land under (e.g.
@@ -181,7 +185,7 @@ function onBeforeFileAdded(file: any, files: Record<string, any>): boolean {
   return true;
 }
 
-const emit = defineEmits(["file-uploaded"]);
+const emit = defineEmits(["file-uploaded","revision-saved"]);
 
 const selectedFolder = ref<string | null>(null);
 
@@ -295,9 +299,15 @@ function initializeUppy() {
         // authenticates the session cookies (plus X-CSRFToken for writes),
         // so no signing or access keys are involved.
         shouldUseMultipart: false,
+        ...(props.s3Info.bucket==="pilot-owned" ? {limit:1,retryDelays:[]} : {}),
         getUploadParameters: async (file: any) => {
           const bucket = file.meta.bucket_name || props.s3Info.bucket;
           const key = String(file.meta.dynamic_key || file.name);
+          const owned=props.s3Info.bucket==="pilot-owned"
+          const rid=props.uploadPrefix.split("/")[0]
+          const revision=props.revision?.()
+          if(owned && (!revision || key!==rid+"/data/contents/"+file.name ||
+            !window.confirm("Upload "+file.name+" to resource "+rid+" now? This adds a real beta file. Metadata stays in pilot storage. I agree to use only the pilot for writes. Canceling metadata edits will not remove this file."))) throw Error("Upload canceled or invalid root filename")
           const objectPath = key.split("/").map(encodeURIComponent).join("/");
           const csrfToken = (await User.getCSRFToken()) || "";
           return {
@@ -307,10 +317,12 @@ function initializeUppy() {
             headers: {
               "Content-Type": file.type || "application/octet-stream",
               "X-CSRFToken": csrfToken,
+              ...(owned ? {"If-None-Match":"*","X-Pilot-Revision":revision!,"x-amz-meta-pilot-exclusive":rid} : {}),
             },
           };
         },
-        uploadPartBytes: cookieUploadPartBytes,
+        uploadPartBytes: (options:any)=>cookieUploadPartBytes({...options,
+          onPilotRevision: props.s3Info.bucket==="pilot-owned" ? (tag:string)=>emit("revision-saved",tag) : undefined}),
       })
       .on("upload-progress", (file: any, progress: any) => {
         // Remote (Google Drive) files report their size only once uploading starts.
@@ -346,7 +358,9 @@ function initializeUppy() {
           }
         } catch (e) {}
       })
-      .use(GoldenRetriever)
+      ;
+    if (import.meta.env.VITE_PILOT_FILES === "1") return;
+    uppyInstance.use(GoldenRetriever)
       .use(GoogleDrivePicker, {
         target: Dashboard,
         companionUrl: COMPANION_URL,

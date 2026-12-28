@@ -1,5 +1,6 @@
 <template>
   <v-container :fluid="$vuetify.display.mdAndDown">
+    <router-link v-if="!pilotHome && fullDemo && (!betaPreview || localEditor)" to="/" class="d-inline-block mb-4">Discover</router-link>
     <v-skeleton-loader
       v-if="isFetchingMetadata"
       type="card"
@@ -108,6 +109,11 @@
         </v-alert>
       </div>
 
+      <template v-if="pilot">
+        <h1 id="overview" class="text-h5 font-weight-bold mb-4">{{ data.name }}</h1>
+        <PilotReference :doc="data" :rid="resourceId" @merged="data = $event" />
+      </template>
+      <template v-else>
       <div id="overview" class="resource-header mb-6">
         <div class="d-flex align-start ga-3 mb-2">
           <h1 class="text-h5 font-weight-bold flex-grow-1 ma-0">
@@ -116,7 +122,7 @@
 
           <!-- Mobile: 3-dot menu sits flush-right next to the title. -->
           <v-menu
-            v-if="$vuetify.display.smAndDown && !isLoadingFiles && !isFetchingMetadata"
+            v-if="!importedOwner && $vuetify.display.smAndDown && !isLoadingFiles && !isFetchingMetadata"
           >
             <template v-slot:activator="{ props }">
               <v-btn
@@ -130,7 +136,7 @@
             </template>
             <v-list density="compact" class="title-actions-menu" min-width="180">
               <v-list-item
-                title="Edit"
+                v-if="(!betaPreview || localEditor) && (!importedOwner || sessionInfo.editable)" title="Edit"
                 @click="$router.push({ name: 'edit-dataset' })"
               >
                 <template #prepend>
@@ -138,7 +144,7 @@
                 </template>
               </v-list-item>
               <v-list-item
-                v-if="isLoggedIn"
+                v-if="isLoggedIn && !fullDemo"
                 title="Manage access"
                 @click="showManageAccess = true"
               >
@@ -156,6 +162,14 @@
               </v-list-item>
             </v-list>
           </v-menu>
+        </div>
+
+        <div v-if="importedOwner" class="mb-4">
+          <div v-if="ownerSession.editable" class="d-flex flex-wrap align-center ga-3">
+            <v-btn color="primary" prepend-icon="mdi-pen" @click="$router.push({name:'edit-dataset'})">Edit Metadata</v-btn>
+            <span class="text-body-2">Metadata stays in pilot storage. New files upload to HydroShare beta.</span>
+          </div>
+          <v-alert v-else type="info" variant="tonal" density="compact">Read only · {{ownerSession.reason}}</v-alert>
         </div>
 
         <!-- Meta info + (desktop) action buttons on the same row. The action
@@ -196,14 +210,14 @@
 
           <div
             v-if="
-              !isLoadingFiles &&
+              !importedOwner && !isLoadingFiles &&
               !isFetchingMetadata &&
               !$vuetify.display.smAndDown
             "
             class="d-flex flex-wrap align-center ga-1 ml-auto"
           >
             <v-btn
-              v-if="isLoggedIn"
+              v-if="isLoggedIn && !fullDemo"
               size="small"
               prepend-icon="mdi-account-multiple"
               variant="outlined"
@@ -213,7 +227,7 @@
 
             <v-btn
               size="small"
-              prepend-icon="mdi-trash-can-outline"
+              v-if="!fullDemo" prepend-icon="mdi-trash-can-outline"
               variant="outlined"
               @click="openDeleteDialog"
               >Delete</v-btn
@@ -222,7 +236,7 @@
             <v-btn
               size="small"
               color="primary"
-              prepend-icon="mdi-pen"
+              v-if="(!betaPreview || localEditor) && (!importedOwner || sessionInfo.editable)" prepend-icon="mdi-pen"
               variant="outlined"
               @click="$router.push({ name: 'edit-dataset' })"
               >Edit</v-btn
@@ -233,7 +247,7 @@
       </div>
 
       <cd-manage-access
-        v-if="resourceId"
+        v-if="resourceId && !fullDemo"
         v-model="showManageAccess"
         :resource-id="resourceId"
         :content-size="contentSize"
@@ -398,6 +412,10 @@
             </v-card-text>
           </v-card>
 
+          <div v-if="localFiles && data.contributor?.length" class="mb-6 field">
+            <div v-bind="headingAttr">Contributors</div>
+            <div v-for="(person,i) in data.contributor" :key="i">{{ person.name }} <span v-if="person.affiliation?.name">· {{person.affiliation.name}}</span></div>
+          </div>
           <div v-if="data.description" class="mb-6 field" id="description">
             <div v-bind="headingAttr">Abstract</div>
             <!-- <p class="text-body-1 text-medium-emphasis">{{ data.description }}</p> -->
@@ -428,12 +446,19 @@
 
           <div class="mb-6 field" id="content">
             <div v-bind="headingAttr">Content</div>
+            <p v-if="importedOwner">{{sessionInfo.registered ? "Pilot metadata" : sessionInfo.local ? "Pilot metadata" : "HydroShare metadata preview"}} · Files remain on HydroShare. {{sessionInfo.editable ? "" : "Read only"}}</p>
+            <p v-else-if="localFiles" class="mb-3">Local pilot storage · <router-link :to="{name:'edit-dataset'}">Edit to upload files</router-link></p>
+            <p v-else-if="localEditor">Pilot metadata only · No upstream file access</p>
+            <p v-else-if="betaPreview">Private beta registration · File listing unavailable · Read only</p>
+            <p v-else-if="fullDemo" class="mb-3">Read-only reference · Local S3 fixture · Mock identity</p>
 
+            <v-progress-linear v-if="importedOwner && isLoadingFiles" indeterminate aria-label="Loading files"/>
+            <v-alert v-if="filesFailed" type="warning">{{filesDenied ? 'File access was denied. Check your beta permissions or sign in again.' : 'The complete file list could not be loaded.'}} <v-btn variant="text" @click="retryInventory">Retry file list</v-btn></v-alert>
             <!-- CzFileExplorer renders a fragment root, so id/class passed
                  directly to it are dropped by Vue. Wrap so #fileExplorer
                  exists for the TOC anchor and the :deep selectors. -->
             <div
-              v-if="!isLoadingFiles"
+              v-if="!filesFailed && !isLoadingFiles"
               id="fileExplorer"
               class="my-4"
             >
@@ -443,7 +468,7 @@
                 :root-directory="rootDirectory"
                 :has-folders="fileExplorerConfig.hasFolders"
                 :is-read-only="true"
-                :has-file-metadata="() => true"
+                :has-file-metadata="() => !localFiles"
                 :canDownloadItem="(item: IFile | IFolder) => !isFolder(item)"
                 :load-file-preview="(item) => loadFilePreview(item)"
                 :download-zipped="(item: IFile | IFolder) => onZippedDownload(item, resourceId)"
@@ -458,6 +483,7 @@
                   <span />
                 </template>
               </cz-file-explorer>
+              <PilotFileMetadata v-if="localFiles && data.hasPart?.length" :parts="data.hasPart" />
               <cd-file-url-dialog
                 v-model="showFileUrlDialog"
                 :url="fileUrlValue"
@@ -515,7 +541,7 @@
               This resource was created using funding from the following
               sources:
             </p>
-            <v-expansion-panels multiple elevation="1">
+            <v-expansion-panels multiple elevation="1" :model-value="localFiles ? data.funding.map((_:any,i:number)=>i) : undefined">
               <v-expansion-panel
                 v-for="(funding, index) of data.funding"
                 :key="index"
@@ -562,7 +588,7 @@
                         {{ funding.funder.name }}
                       </div>
                       <div>{{ funding.funder.address }}</div>
-                      <a :href="funding.funder.url"
+                      <a v-if="safeWeb(funding.funder.url)" rel="noreferrer" :href="funding.funder.url"
                         >{{ funding.funder.url }}
                       </a>
                     </div>
@@ -582,6 +608,17 @@
               <v-table class="related-resources-table">
                 <template v-slot:default>
                   <tbody>
+                    <tr v-for="(r,i) in [...(data.relation || []),...(data.subjectOf || [])]" :key="'relation-'+i">
+                      <td class="relation-label">{{r.name || 'Related work'}}</td>
+                      <td class="relation-url">
+                        <div v-if="r.description">{{r.description}}</div>
+                        <a v-if="safeWeb(r.url)" :href="r.url" rel="noreferrer">{{r.url}}</a>
+                        <span v-else>{{r.url}}</span>
+                        <div v-for="(media,j) in r.associatedMedia || []" :key="j">
+                          {{media.name}} {{media.description}} {{media.contentUrl || media.url}}
+                        </div>
+                      </td>
+                    </tr>
                     <tr
                       v-for="(part, index) in data.hasPart?.filter(p => p.url)"
                       :key="`hp-${index}`"
@@ -607,6 +644,18 @@
             </v-card>
           </div>
 
+          <div v-if="localFiles" id="additional" class="mb-6 field">
+            <div v-bind="headingAttr">Additional Metadata</div>
+            <v-table v-if="data.additionalProperty?.length" density="compact">
+              <thead><tr><th>Key</th><th>Value</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr v-for="(prop,i) in data.additionalProperty" :key="i">
+                  <th scope="row">{{ prop.name }}</th><td>{{ prop.value }}</td><td>{{ prop.description }}</td>
+                </tr>
+              </tbody>
+            </v-table>
+            <p v-else>No additional metadata provided.</p>
+          </div>
         </v-container>
 
         <div class="sidebar break-word">
@@ -628,14 +677,15 @@
               </div>
             </v-card>
 
-            <div v-if="hasSpatialFeatures" id="spatial" class="mb-6">
+            <div v-if="hasSpatialFeatures || data.spatialCoverage?.name" id="spatial" class="mb-6">
               <div class="sidebar-heading">
                 Spatial Coverage
               </div>
               <v-card variant="outlined" border="grey thin">
                 <v-card-text flat class="pa-0">
-                  <cd-spatial-coverage-map :feature="data.spatialCoverage.geo" />
+                  <cd-spatial-coverage-map v-if="hasSpatialFeatures" :feature="data.spatialCoverage.geo" />
                 </v-card-text>
+                <div v-if="localFiles && data.spatialCoverage.srs" class="pa-3">{{data.spatialCoverage.srs.name}} {{data.spatialCoverage.srs.code}}</div>
                 <template v-if="data.spatialCoverage.name">
                   <v-divider></v-divider>
                   <div class="d-flex align-center ga-2 px-4 py-3">
@@ -778,8 +828,9 @@
                 License
               </v-card-title>
               <div class="text-body-2 text-medium-emphasis">
-                <a v-if="data.license.url" :href="data.license.url" target="_blank" rel="noopener">{{ data.license.name }}</a>
+                <a v-if="safeWeb(data.license.url)" :href="data.license.url" target="_blank" rel="noopener">{{ data.license.name }}</a>
                 <template v-else>{{ data.license.name }}</template>
+                <p v-if="localFiles && data.license.description" class="mt-2">{{ data.license.description }}</p>
               </div>
               <img
                 v-if="licenseBadgeUrl"
@@ -791,6 +842,7 @@
           </div>
         </div>
       </div>
+      </template>
     </template>
 
     <div
@@ -807,6 +859,18 @@
 </template>
 
 <script setup lang="ts">
+import PilotFileMetadata from "./pilot-file-metadata.vue";
+import PilotReference from "./pilot-reference.vue";
+const pilotHome = import.meta.env.VITE_PILOT_HOME === "1";
+import {inject} from "vue";
+const ownerSession=inject<any>("pilotSession",null);
+const sessionInfo=ownerSession?.value || {};
+const importedOwner=!!sessionInfo.owned;
+const localFiles = import.meta.env.VITE_PILOT_FILES === "1";
+const localEditor = import.meta.env.VITE_LOCAL_EDITOR === "1";
+const betaPreview = import.meta.env.VITE_BETA_PREVIEW === "1";
+const fullDemo = import.meta.env.VITE_FULL_DEMO === "1";
+const pilot = import.meta.env.VITE_PILOT === "1";
 import "github-markdown-css/github-markdown-light.css";
 import {
   CzFileExplorer,
@@ -815,7 +879,7 @@ import {
 import type { IFile, IFolder } from "@cznethub/cznet-vue-core/dist/types";
 import { GetObjectCommand, S3Client, _Object } from "@aws-sdk/client-s3";
 import {
-  fetchResource,
+  fetchResource, readRootFolder,
   getStatusColor,
   onDownloadBag,
   onFileDownload,
@@ -958,6 +1022,9 @@ const onParentMessage = (event: MessageEvent) => {
     owners.value = payload.owners;
   }
 };
+
+const filesFailed=ref(false);
+const filesDenied=ref(false);
 
 const isLoadingFiles = ref(true);
 const isFetchingMetadata = ref(true);
@@ -1157,12 +1224,13 @@ const showVersionOfAlert = computed<boolean>(() =>
   ),
 );
 
+const safeWeb = (value:unknown) => typeof value === "string" && /^https?:\/\//i.test(value);
 const hasRelatedResources = computed<boolean>(() => {
   const d = data.value;
   return (
     d.hasPart?.some((p: any) => p.url) ||
     d.isPartOf?.some((p: any) => p.url) ||
-    d.subjectOf?.some((p: any) => p.url)
+    d.subjectOf?.length || d.relation?.length
   );
 });
 
@@ -1294,7 +1362,7 @@ async function init() {
     return;
   }
 
-  if (!isLoggedIn.value) {
+  if (!importedOwner && !isLoggedIn.value) {
     // Refresh login state (e.g. just returned from a HydroShare login
     // redirect). S3 access now rides on the session cookies themselves,
     // so there are no credentials to mint.
@@ -1303,7 +1371,7 @@ async function init() {
 
   if (!s3Info.value.bucket) {
     try {
-      const bucket = await User.getResourceBucket(resourceId.value);
+      const bucket = importedOwner ? "pilot-owned" : await User.getResourceBucket(resourceId.value);
       if (bucket) {
         // This page reads system-generated metadata from `.hsjsonld/`, not the
         // endpoint's `data/contents/` root.
@@ -1354,6 +1422,8 @@ function buildToc() {
   if (d.funding?.length) {
     toc.push({ text: "Funding", to: "#funding" });
   }
+
+  if (localFiles) toc.push({ text: "Additional Metadata", to: "#additional" });
 
   if (citations.value.length) {
     toc.push({ text: "How to cite", to: "#citation" });
@@ -1422,11 +1492,13 @@ async function loadResource() {
     resourceId.value,
     s3Client.value,
     s3Info.value.bucket,
-    `${s3Info.value.prefix}dataset_metadata.json`,
+    `${s3Info.value.prefix}dataset_metadata.json`, importedOwner,
   );
 
   if (resource) {
+    filesFailed.value=!!resource.filesFailed; filesDenied.value=!!resource.filesDenied;
     data.value = resource.data;
+    if (pilot) { isFetchingMetadata.value = false; isLoadingFiles.value = false; return; }
     // Live counters are passed by the Django AtlasLandingView via query params
     // because dataset_metadata.json in S3 is a snapshot and lags the DB counters.
     const liveViewCount = Number(route.query.viewCount);
@@ -1439,13 +1511,31 @@ async function loadResource() {
     }
     // @ts-expect-error The key property is generated when the component is initialized
     rootDirectory.value.children = resource.initialStructure || [];
-    loadReadmeFile();
+    if(!importedOwner)loadReadmeFile();
     buildToc();
   } else {
     wasLoaded.value = false;
   }
   isFetchingMetadata.value = false;
-  isLoadingFiles.value = false;
+  if(importedOwner && resource){
+    requestAnimationFrame(()=>void retryInventory())
+  } else isLoadingFiles.value = false;
+}
+
+async function retryInventory(){
+  filesFailed.value=false
+  isLoadingFiles.value=true
+  const started=performance.now()
+  try{
+    const files=await readRootFolder(resourceId.value+"/data/contents/",s3Client.value,s3Info.value.bucket)
+    rootDirectory.value.children=files as any
+    performance.measure("Pilot file inventory",{start:started})
+  }catch(err:any){
+    filesFailed.value=true
+    filesDenied.value=err?.$metadata?.httpStatusCode===403
+  }finally{
+    isLoadingFiles.value=false
+  }
 }
 
 init();
@@ -1506,6 +1596,7 @@ init();
     #temporal { order: 5; }
     #content { order: 6; }
     #related { order: 8; }
+    #additional { order: 9; }
     #funding { order: 9; }
     #citation { order: 10; }
     #license { order: 11; }

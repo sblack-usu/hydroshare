@@ -54,7 +54,9 @@ export default class Search extends Model {
       // If the number of items in this page equals the page size, then there could be more items in the next page.
       return incoming.length === params.pageSize;
     } catch (e) {
-      console.log(e);
+      if((e as any)?.name==="AbortError" || e==="[Search]: Searching...")return false
+      this.clearResults()
+      throw e
     }
   }
 
@@ -108,15 +110,15 @@ export default class Search extends Model {
   /** Transform raw result data from API into `IResult` shaped objects */
   private static _parseResult(rawResult: any): IResult {
     return {
-      creator: rawResult.document[0].creator.map((c: any) => c.name) || [],
-      contributors: rawResult.document[0].contributor.map((c: any) => c.name) || [],
+      creator: (rawResult.document[0].creator || []).map((c: any) => c.name) || [],
+      contributors: (rawResult.document[0].contributor || []).map((c: any) => c.name) || [],
       dateCreated: rawResult.document[0].dateCreated || "",
       datePublished: rawResult.document[0].datePublished || "",
       lastModified: rawResult.document[0].dateModified || "",
       description: rawResult.document[0].description || "",
       funding:
         rawResult.document[0].funding?.map(
-          (f: any) => f.funder.name || f.name,
+          (f: any) => f?.funder?.name || f?.name || "",
         ) || [],
       highlights: rawResult.highlights || [],
       id: rawResult["_id"],
@@ -126,7 +128,7 @@ export default class Search extends Model {
       score: rawResult.document[0].score || 0,
       spatialCoverage: rawResult.document[0].spatialCoverage?.geo || null,
       url: rawResult.document[0].url || "",
-      identifier: rawResult.document[0].identifier[0] || "",
+      identifier: rawResult.document[0].identifier?.[0] || "",
       contentType: rawResult.document[0].additionalType || "",
       sharingStatus: rawResult.document[0].creativeWorkStatus?.name || "",
       temporalCoverage: rawResult.document[0].temporalCoverage || undefined,
@@ -137,7 +139,7 @@ export default class Search extends Model {
 
   private static _getKeywords(rawKeywords: any): string[] {
     return (
-      rawKeywords.map((k) => {
+      (rawKeywords || []).map((k) => {
         if (typeof k === "string") {
           return k;
         }

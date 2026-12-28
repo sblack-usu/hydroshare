@@ -94,6 +94,31 @@ export const onFileDownload = async (items: (IFile | IFolder)[], resourceId: str
 }
 
 export const readRootFolder = async (path: string, S3Client: S3Client, bucket: string): Promise<Partial<IFile | IFolder>[]> => {
+  if(bucket==="pilot-owned"){
+    // One authorized inventory for the entire tree, without issuing credentials per folder.
+    const result=await S3Client.send(new ListObjectsV2Command({Bucket:bucket,Prefix:path}))
+    if(result.IsTruncated)throw Error("Incomplete inventory")
+    const tree:any[]=[]
+    const folders=new Map<string,any[]>()
+    for(const item of result.Contents || []){
+      if(!item.Key?.startsWith(path)) throw Error("Invalid prefix")
+      const pieces=item.Key.slice(path.length).split("/")
+      const name=pieces.pop()
+      if(!name || shouldHideFileName(name))continue
+      let children=tree,prefix=""
+      for(const folder of pieces){
+        prefix+=folder+"/"
+        if(!folders.has(prefix)){
+          const next:any[]=[]
+          children.push({name:folder,children:next,isUploaded:true})
+          folders.set(prefix,next)
+        }
+        children=folders.get(prefix)!
+      }
+      children.push({name,isUploaded:true,file:null,uploadedSize:item.Size,contentKey:item.Key})
+    }
+    return tree
+  }
   return _readFolderRecursive(path, S3Client, bucket);
 }
 
@@ -180,14 +205,15 @@ export const _readFolderRecursive = async (
 
     return [...folders, ...files];
   } catch (e: any) {
+    if (bucket==="pilot-owned") throw e;
     console.log(e);
   }
 
   return [];
 }
 
-export const fetchResource = async (resourceId: string, s3Client: S3Client, bucket: string, key: string) => {
-  let data, initialStructure
+export const fetchResource = async (resourceId: string, s3Client: S3Client, bucket: string, key: string, skipFiles=false) => {
+  let data, initialStructure, filesFailed=false, filesDenied=false
 
   try {
     console.log(`Fetching metadata from S3: ${bucket}/${key}`);
@@ -210,7 +236,7 @@ export const fetchResource = async (resourceId: string, s3Client: S3Client, buck
     }
 
     try {
-      initialStructure = await readRootFolder(
+      initialStructure = skipFiles || (import.meta.env.VITE_PILOT === "1" || (import.meta.env.VITE_BETA_PREVIEW === "1" && import.meta.env.VITE_PILOT_FILES !== "1")) ? [] : await readRootFolder(
         `${resourceId}/data/contents/`,
         s3Client,
         bucket,
@@ -221,9 +247,10 @@ export const fetchResource = async (resourceId: string, s3Client: S3Client, buck
         type: "error",
         location: "top center",
       });
-      return false
+      if (bucket!=="pilot-owned") return false
+      filesFailed=true; filesDenied=(e as any)?.$metadata?.httpStatusCode===403; initialStructure=[]
     }
-    return { data, initialStructure }
+    return { filesFailed, filesDenied, data, initialStructure, etag: res.headers.get("ETag") }
   } catch (error) {
     console.error("S3 fetch failed:", error);
     // this.data = { ...this.defaults };

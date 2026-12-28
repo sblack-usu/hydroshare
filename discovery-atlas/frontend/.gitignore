@@ -28,3 +28,8 @@ pnpm-debug.log*
 .*~
 \#*\#
 .\#*\#
+/dist-full
+
+/dist-*/
+/geo-core.*/
+/node_modules

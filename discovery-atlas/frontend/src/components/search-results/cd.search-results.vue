@@ -6,7 +6,7 @@
     <div class="d-flex align-baseline flex-wrap">
       <div class="text-h5 font-weight-bold mr-2">Discover</div>
       <div class="text-medium-emphasis text-body-1 font-italic mr-auto">
-        Public resources shared with the community
+        {{ overlayPilot ? "Private pilot resources · Local Atlas" : localPilot ? "Private pilot resources · Mock identity" : "Public resources shared with the community" }}
       </div>
       <a
         href="https://help.hydroshare.org/discovering-resources/discovering-data-and-models-from-hydroshare-users/"
@@ -122,7 +122,8 @@
             >
               <template #no-data>
                 <div class="text-body-2 text-center py-4">
-                  <v-empty-state
+                  <v-alert v-if="searchFailed" type="warning" variant="tonal">Discovery could not verify access or load the index. <v-btn variant="text" @click="_onSearch">Retry search</v-btn></v-alert>
+                  <v-empty-state v-else
                     text="No results found."
                     icon="mdi-text-box-remove"
                   />
@@ -399,6 +400,8 @@ import { EnumFilterTypes, Filter } from "./filter";
 import { DataTableHeader } from "vuetify";
 import { Reactive } from "vue";
 import CdSearchSidebar from "./cd.search-sidebar.vue";
+const localPilot = import.meta.env.VITE_FULL_DEMO === "1";
+const overlayPilot = import.meta.env.VITE_LOCAL_EDITOR === "1";
 import { APP_ORIGIN } from "@/constants";
 
 interface SortOption {
@@ -423,6 +426,7 @@ const pageNumber = ref(1);
 const pageSize = ref(20);
 const hasMore = ref(true);
 const isSearching = ref(false);
+const searchFailed = ref(false);
 const isFetchingMore = ref(false);
 const sortTableBy = ref<SortOption[]>([]); // Used by the table
 const sortDropdownBy = ref<SortOption>(sortOptions[0]); // Used by the dropdown
@@ -799,8 +803,10 @@ async function _onSearch() {
     isSearching.value = true;
     pageNumber.value = 1;
 
-    hasMore.value = !!(await Search.search(queryParams.value));
-    isSearching.value = false;
+    searchFailed.value=false
+    try { hasMore.value = !!(await Search.search(queryParams.value)) }
+    catch { searchFailed.value=true; hasMore.value=false }
+    finally { isSearching.value = false }
   }
 
   /** Get the next page of results. */
@@ -810,7 +816,7 @@ async function fetchMore() {
     try {
       hasMore.value = await Search.fetchMore(queryParams.value);
     } catch (e) {
-      console.log(e);
+      Search.clearResults(); searchFailed.value=true;hasMore.value=false
     }
     isFetchingMore.value = false;
   }
