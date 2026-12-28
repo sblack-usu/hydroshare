@@ -2,17 +2,17 @@
 
 Both [thin-slice demos](thin-slice.md#reference-dataset-demo) use a pilot-only MongoDB Atlas collection and search index. Index only pilot-processed resources from the same canonical merged JSON-LD served to Vue. HydroShare governs current access. The second demo registers existing S3 objects by reference through a read-only connection, without bucket-zone integration or source mutation.
 
-December 24, 2026 — draft for technical and leadership review. Related: [#6650](https://github.com/hydroshare/hydroshare/issues/6650), [existing roadmap](roadmap.md), [architecture](architecture.md). This document records the latest architect discussion and supersedes earlier open POC scope questions where explicitly resolved; detailed designs still require reconciliation.
+December 28, 2026 — revised draft for technical and leadership review. Start with the [brief checkpoint response](checkpoint-response.md). Related: [#6650](https://github.com/hydroshare/hydroshare/issues/6650), [existing roadmap](roadmap.md), [architecture](architecture.md). This document records the latest architect discussion and supersedes earlier open POC scope questions where explicitly resolved; detailed designs still require reconciliation.
 
 ## Executive assessment
 
-Proceed with a fresh architectural demonstration of a configurable scientific repository, not a production-ready pilot. One independently configured deployment per tenant, optionally sharing managed infrastructure with separate data, credentials and access boundaries. Demonstrate a lightweight general research repository and a hydrology repository using the same core and different packages. Direction is technically credible; costs, effort and feasibility remain provisional.
+Proceed with the remaining architectural demonstration of a configurable, independently deployed scientific view of HydroShare, not a production-ready migration. One independently configured deployment per tenant, optionally sharing managed infrastructure with separate data, credentials and access boundaries. Demonstrate a lightweight general research repository and a hydrology repository using the same core and different packages. Direction is technically credible; costs, effort and feasibility remain provisional.
 
 | Checkpoint objective | Assessment |
 |---|---|
 | Isolate hydrology code | Strong direction; demonstrate generic-only deployment without scientific dependencies |
-| Reduce development-mode cost penalty | Configurable scaling and shared infrastructure promising; compare actual production/development bills |
-| Tiered redundancy | Separate workstream; incorporate completed archive-only POC findings and define protection/recovery objectives |
+| Reduce development-mode cost penalty | Cloud Run replaces dedicated application clusters; measure current production/development bills and tenant floor |
+| Tiered redundancy | Direct GCS and Autoclass enable differentiated storage classes and lifecycle policies; define and validate protection/recovery objectives in a separate workstream |
 
 ## Resolved evaluation scope (December 24)
 
@@ -56,7 +56,7 @@ flowchart TD
   Core --> D
 ```
 
-The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. Production-wide reconciliation is optional future work.
+The [pilot proxy](thin-slice.md#pilot-proxy-boundary) sits in front of HydroShare’s existing production S3 proxy. It validates locally and emits pilot events only after confirmed upstream success. Direct production writes bypass these checks and events. The current demonstration uses open-time and periodic reconciliation for registered resources; production-wide reconciliation remains a separate rollout concern.
 
 ## Demonstration profiles and acceptance
 
@@ -66,7 +66,7 @@ Demonstrate resource creation with schema selection, uploads, configurable extra
 
 ## Existing work and reuse
 
-[Issue #6016](https://github.com/hydroshare/hydroshare/issues/6016) records S3 landing page view/edit, schema forms, authentication/access management, uploads, file browser and previews, with some items incomplete. Candidate branches: [dedicated landing page](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page), [metadata extraction](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-metadata-extraction), [squash rebase](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-squash-rebase). The architect confirmed Mauriel's dedicated landing-page branch. See source investigation below; runtime suitability remains unverified.
+[Issue #6016](https://github.com/hydroshare/hydroshare/issues/6016) records S3 landing page view/edit, schema forms, authentication/access management, uploads, file browser and previews, with some items incomplete. Candidate branches: [dedicated landing page](https://github.com/hydroshare/hydroshare/tree/6016-dedicated-landing-page), [metadata extraction](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-metadata-extraction), [squash rebase](https://github.com/hydroshare/hydroshare/tree/6016/landing-page-squash-rebase). The architect confirmed Mauriel's dedicated landing-page branch. See the source investigation and December 28 pilot evidence below; production suitability remains unverified.
 
 ## December 24 source investigation and decisions
 
@@ -74,7 +74,7 @@ Mauriel Ramirez confirmed by the architect as the author of the [6016-dedicated-
 
 **Decision: no legacy Django aggregations in the fresh demonstration.** File-based content types replace grouping, scientific metadata, extraction and presentation. Do not modularize the old aggregation system for this demo. Generic-only images must omit scientific dependencies, not merely disable them.
 
-Source evidence (branch inspection, not runtime validation):
+Historical source evidence (December 24 branch inspection):
 - [Django settings](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hydroshare/settings.py#L399) installs hs_file_types, hs_composite_resource and hs_odm2; [core models](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_core/models.py#L3852) include logical-file relationships. [Composite model](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_composite_resource/models.py) imports scientific models directly.
 - [HS Extract registry](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_extract/hsextract/content_types/__init__.py) has a common interface but eagerly imports scientific classes even with an empty enabled list. Replace with configured package registration; reuse raster, feature, NetCDF and time-series code/tests where practical. CSV format assumptions need validation. [Merge code](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_extract/hsextract/main.py) uses shallow merges and schema.org-specific relationships; extend for schema neutrality and field provenance.
 - [Resource lifecycle](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_core/hydroshare/resource.py) creates database metadata, handles aggregations during uploads/deletion and hardcodes CUAHSI publisher during publication. [Celery tasks](https://github.com/hydroshare/hydroshare/blob/6016-dedicated-landing-page/hs_core/tasks.py#L871) copy/delete/version using legacy metadata and collection relationships; archive generation also references aggregations.
@@ -82,27 +82,34 @@ Source evidence (branch inspection, not runtime validation):
 
 Implementation direction: resolve HydroShare identity and permissions and schema-selected JSON; upload through authorized storage and trigger extraction; moves/deletes reconcile file groups without deleting unrelated files; copy authorized data and applicable authored metadata, regenerate derived/system metadata and record lineage; publish using configurable publisher and validation, immutable snapshot and existing publication guarantees. Retain Celery but use idempotent file-based tasks for pilot processing after authorized HydroShare operations. Full resource versioning and legacy migration remain separate.
 
-Validation gates: build Mauriel's frontend; boot generic-only application and worker images without scientific packages or aggregation apps; prove permission parity and S3 access/revocation for private/discoverable/public/published resources; test copy/delete/move/publication and failure recovery; then enable hydrology package without core changes. Verify complete dependency graph, image sizes, cold starts and actual costs. No runtime tests or revised measured effort yet; prior estimates remain provisional.
+Validation gates: build Mauriel's frontend; boot generic-only application and worker images without scientific packages or aggregation apps; prove permission parity and S3 access/revocation for private/discoverable/public/published resources; test copy/delete/move/publication and failure recovery; then enable hydrology package without core changes. Verify complete dependency graph, image sizes, cold starts and actual costs. Initial runtime evidence now exists (see below); the remaining estimate is a provisional planning range, not measured delivery velocity.
+
+## December 28 checkpoint evidence
+
+The [brief checkpoint response](checkpoint-response.md) summarizes the on-track judgment and the principal unfinished objective: domain isolation. Publication and generic spatial/temporal coverage are repository capabilities, not hydrology-specific functionality.
+
+- **Infrastructure and costs.** HydroShare 4.0 migrated Django, the S3 authorization proxy and Celery to Cloud Run, retiring MinIO/Redpanda and application GKE clusters for production, beta and development. Historical evidence records GCP spend decreasing from about $11,000 to $8,000/month by December 2025 and iRODS retirement eliminating approximately $36,000/year; do not add these estimates or use them as a current development/production cost ratio. The [cloud migration timeline](https://docs.google.com/document/d/1I4USI6nDZ1cRMKieCYKL8_nAKokVhxY2dq_JTruCQC4/edit) is supporting historical evidence, not a current bill.
+- **Storage.** The direct GCS architecture permits bucket-level retention and lifecycle policies; Autoclass reaches Coldline and Archive. Storage temperature is not redundancy. Protection classes, recovery guarantees and costs remain separate validation work.
+- **Live thin slice.** An independently deployed Vue application and pilot proxy have demonstrated beta sign-in, owned-resource listing and registration, schema-driven metadata view/edit, file browsing, and GeoTIFF extraction. A real authorized beta raster has produced canonical JSON-LD including spatial coverage and CRS. The current beta flow is OAuth 2.0 authorization-code with PKCE; OIDC is the intended architecture and still needs validation as an identity boundary. The pilot uses its own configurable metadata storage, not a metadata folder in the upstream resource. Registration is read-only against the source; ordinary uploads follow the source's authorization. Local Atlas Discovery is implemented and fixture-tested, but a complete live beta raster-to-search proof, revocation, recovery and isolation still need validation.
+- **Deployment model.** Two independent profiles share reusable core code and can enrich/index authorized source resources using different plugin schemas and services. Demonstrate that generic-only deployments omit scientific dependencies. Shared managed infrastructure is optional, with tenant-scoped storage, identities and indexes; no production migration prerequisite.
 
 ## Preliminary engineering effort
 
-Engineer-weeks, planning assumptions only; informed by preliminary source inspection but not validated by builds or implementation. These estimates cover the new demonstration and overlap earlier supporting-package estimates in roadmap.md; do not add the two totals.
+Remaining engineer-weeks for the two-profile demonstration, revised bottom-up from the working thin slice and reuse of Vue, HS Extract and Atlas. The range is provisional and requires another engineering review of scope and acceptance criteria. It replaces the earlier greenfield 30–51 engineer-week estimate for this demonstration; do not add overlapping roadmap packages. AI-assisted development supports reuse and the observed implementation pace, not a blanket productivity discount.
 
-| Workstream | Range |
+| Remaining workstream | Engineer-weeks |
 |---|---:|
-| Core and persistence | 3–5 |
-| Metadata storage and merge | 4–6 |
-| Domain plugin framework | 3–5 |
-| Frontend adaptation | 3–5 |
-| Scientific extraction | 3–5 |
-| Scientific visualization | 4–7 |
-| Configurable Discovery | 3–5 |
-| Access and publication integration | 3–5 |
-| Terraform and CI/CD | 2–4 |
-| Integration and demonstration | 2–4 |
-| Total | 30–51 |
+| Core/configuration and authorization integration | 2–3 |
+| Durable file metadata, validation and merge | 2–3 |
+| Plugin interface and generic profile isolation | 1–2 |
+| Additional shapefile, CSV and NetCDF extraction/previews | 2–4 |
+| Vue and configurable Discover refinements | 1–2 |
+| Metadata reconciliation, access/lifecycle checks | 2–3 |
+| Reproducible deployment and cost measurement | 2–3 |
+| Integration, acceptance testing and demonstration | 3–5 |
+| **Total** | **15–25** |
 
-At two engineers allocated 75%, roughly 4.6–7.8 months assuming efficient parallelization; dependencies and coordination may extend this. Reuse could reduce effort; legacy coupling could increase it.
+Production migration, production-scale hardening and implementing new preservation tiers are outside this demonstration estimate and require separate assessment.
 
 ## Operating costs
 
@@ -110,15 +117,16 @@ Illustrative USD/month assumptions, not verified provider pricing or measured bi
 
 ## Phased roadmap
 
-| Phase | Engineer-weeks | Deliverable |
+| Phase | Remaining engineer-weeks | Deliverable |
 |---|---:|---|
-| Foundation | 5–8 | Review existing work, persistence and plugin contracts, fresh deployment |
-| Metadata and extraction | 8–13 | JSON, provenance, grouping, Celery |
-| Frontend and packages | 7–12 | Vue and four scientific content types/visualizations |
-| Discovery and lifecycle | 6–10 | Configurable search, access transitions, snapshots, cache |
-| Deployment and evaluation | 4–8 | Automation, both profiles, cost evaluation |
+| Core and plugin foundation | 3–5 | Independent configuration, authorization, generic-only profile |
+| Metadata and reconciliation | 4–6 | Durable metadata, validation, access/lifecycle and reconciliation |
+| Frontend and scientific packages | 3–6 | Vue/Discover refinements and additional extractors/previews |
+| Deployment and cost | 2–3 | Repeatable deployments, workload and operating-cost evaluation |
+| Integration and demonstration | 3–5 | Functional, isolation, recovery and acceptance tests |
+| **Total** | **15–25** | Two-profile demonstration |
 
-Phases redistribute workstream estimates and can overlap. No production migration prerequisite.
+Phases redistribute the remaining workstream estimate and may overlap; no production migration prerequisite.
 
 ## Separate tracks
 
@@ -130,4 +138,4 @@ High: legacy Django coupling, authorization consistency across storage/search/ca
 
 ## Recommendation and remaining evidence
 
-Advance architectural demonstration, with production adoption separately gated. Review existing code and Pabitra's assessment, validate frontend build and integration, incorporate archive-only findings, establish actual cost baselines, refine estimates and reconcile existing specs. Architect review first, then Callie review required by #6650. This is not a measured delivery forecast or an approved staffing or cost-recovery plan.
+Advance the remaining two-profile architectural demonstration, with production adoption separately gated. Review the working thin slice, Pabitra's assessment and remaining acceptance criteria, incorporate archive-only findings, establish actual cost baselines, refine the bottom-up estimate with engineering review and reconcile existing specs. Architect review first, then Callie review required by #6650. This is not a measured delivery forecast or an approved staffing or cost-recovery plan.
