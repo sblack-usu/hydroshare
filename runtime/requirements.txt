@@ -1,0 +1,7 @@
+Django>=5.2,<5.3
+fastapi==0.115.14
+uvicorn==0.34.3
+boto3==1.38.46
+pymongo==4.13.2
+celery[redis]>=5.3,<6
+httpx

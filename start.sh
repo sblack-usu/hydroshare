@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ ! -e .env ]; then
+  umask 077
+  for key in STORE_KEY SIGN_KEY ALICE BOB; do
+    echo "$key=$(openssl rand -hex 20)"
+  done > .env
+fi
+(cd ui && npm ci --ignore-scripts && npm run build)
+docker compose up -d "$@"
+for attempt in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:19190/api/config >/dev/null 2>&1 &&
+     curl -fsS http://127.0.0.1:19191/health >/dev/null 2>&1; then
+    echo "Open http://127.0.0.1:19190/ and sign in as alice or bob with the password from .env"
+    exit 0
+  fi
+  sleep 1
+done
+echo "Check docker compose logs for startup errors" >&2
+exit 1

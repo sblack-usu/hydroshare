@@ -1,0 +1,71 @@
+"""Run with uv run --with boto3 scoped_test.py against the loopback deployment."""
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+from acceptance import call, until
+
+
+def denied(fn):
+    try:
+        fn()
+    except ClientError as exc:
+        assert exc.response["ResponseMetadata"]["HTTPStatusCode"] in (400, 403)
+        return
+    raise AssertionError("Unexpected S3 access")
+
+
+def create():
+    return call("/api/resources", "POST", {"name": "Scoped S3"}, status=202)[0]["id"]
+
+
+rid = create()
+other = create()
+access = "/hsapi/resource/" + rid + "/access/"
+call(access, "PUT", {"user_id": "bob", "privilege": 2}, status=202)
+keys = call("/api/resources/" + rid + "/credentials", "POST", user="bob")[0]
+client = boto3.client(
+    "s3",
+    endpoint_url="http://127.0.0.1:19191",
+    region_name="us-east-1",
+    **keys,
+    config=Config(
+        s3={"addressing_style": "path"}, request_checksum_calculation="when_required"
+    ),
+)
+key = rid + "/data/contents/direct.txt"
+client.put_object(Bucket="repo-data", Key=key, Body=b"example", IfNoneMatch="*")
+assert client.get_object(Bucket="repo-data", Key=key)["Body"].read() == b"example"
+until(lambda: call("/api/resources/" + rid + "/metadata")[0]["hasPart"])
+call(
+    "/hsapi/resource/" + other + "/access/",
+    "PUT",
+    {"user_id": "bob", "privilege": 3},
+    status=202,
+)
+denied(
+    lambda: client.get_object(
+        Bucket="repo-metadata", Key=other + "/.hsmetadata/user_metadata.json"
+    )
+)
+denied(
+    lambda: client.put_object(
+        Bucket="repo-metadata",
+        Key=rid + "/.hsjsonld/dataset_metadata.json",
+        Body=b"{}",
+        IfNoneMatch="*",
+    )
+)
+denied(
+    lambda: client.put_object(
+        Bucket="repo-metadata",
+        Key=rid + "/.hsmetadata/user_metadata.json",
+        Body=b'{"bad":1}',
+        IfNoneMatch="*",
+    )
+)
+call(access + "?user_id=bob", "DELETE", status=202)
+denied(lambda: client.get_object(Bucket="repo-data", Key=key))
+print(
+    "PASS direct signed PUT, extraction, resource scope, reserved keys, validation and live revocation"
+)

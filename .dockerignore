@@ -2,3 +2,5 @@ node_modules
 .git
 hydroshare/local_settings.py
 config/hydroshare-config.sh
+.env
+ui/dist

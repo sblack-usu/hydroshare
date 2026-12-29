@@ -1,2 +1,0 @@
-{% load i18n %}
-{% trans "You became a quota holder for a HydroShare resource" %}

@@ -1,0 +1,99 @@
+name: standalone-repository
+x-common: &common
+  PYTHONPATH: /repo/runtime:/repo:/repo/hs_s3_auth:/app
+  CELERY_BROKER_URL: redis://redis:6379/0
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PROFILE: ${PROFILE:-generic}
+x-app: &app
+  image: standalone-repository-api
+  build: runtime
+  environment:
+    <<: *common
+    SIGN_KEY: ${SIGN_KEY:?use start.sh}
+  volumes:
+    - ./runtime:/repo/runtime:ro
+    - ./hs_access_control:/repo/hs_access_control:ro
+    - ./hs_s3_auth/api:/repo/hs_s3_auth/api:ro
+    - ./ui/dist:/vue:ro
+    - db:/db
+services:
+  minio:
+    image: ${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-02-28T09-55-16Z}
+    entrypoint: minio
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: repoadmin
+      MINIO_ROOT_PASSWORD: ${STORE_KEY}
+    volumes: [objects:/data]
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: [queue:/data]
+  atlas:
+    image: mongodb/mongodb-atlas-local:latest
+    volumes: [atlas:/data/db, search:/data/mongot, config:/data/configdb]
+  initialize:
+    <<: *app
+    env_file: .env
+    volumes:
+      - ./runtime:/repo/runtime:ro
+      - ./hs_access_control:/repo/hs_access_control:ro
+      - ./hs_discover/search_indexes:/repo/hs_discover/search_indexes:ro
+      - db:/db
+    command: python runtime/initialize.py
+    depends_on:
+      minio: {condition: service_started}
+      atlas: {condition: service_healthy}
+  auth:
+    <<: *app
+    command: uvicorn auth:app --host 0.0.0.0 --port 8001
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+  proxy:
+    image: ${PROXY_IMAGE:-standalone-repository-proxy}
+    build: hs_s3_proxy
+    environment:
+      <<: *common
+      AUTH_SERVICE_URL: http://auth:8001
+      STORE_KEY: ${STORE_KEY}
+    command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000
+    volumes: ["./runtime:/repo/runtime:ro","./hs_s3_proxy/api:/app/api:ro"]
+    ports: ["127.0.0.1:19191:9000"]
+    depends_on: [auth]
+  worker:
+    image: ${EXTRACT_IMAGE:-standalone-repository-worker}
+    build: {context: ., dockerfile: runtime/worker.Dockerfile}
+    working_dir: /repo
+    environment:
+      <<: *common
+      STORE_KEY: ${STORE_KEY}
+    volumes:
+      - ./runtime:/repo/runtime:ro
+      - ./hs_extract:/repo/hs_extract:ro
+      - ./hs_event_s3:/repo/hs_event_s3:ro
+      - ./hs_cloudnative_schemas:/repo/hs_cloudnative_schemas:ro
+    command: celery -A jobs:app worker -Q extract,s3_events --pool=solo --concurrency=1 --loglevel=WARNING
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+  api:
+    <<: *app
+    command: uvicorn web:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:19190:8000"]
+    depends_on: [proxy, worker]
+volumes:
+  db:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_db
+  objects:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_objects
+  queue:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_queue
+  atlas:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_atlas
+  search:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_search
+  config:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_config

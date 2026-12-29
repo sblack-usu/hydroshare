@@ -46,3 +46,6 @@ hs_resource_landing/static
 
 # Credentials
 /*.json
+
+/.env
+/ui/dist/
