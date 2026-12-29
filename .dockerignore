@@ -2,3 +2,7 @@ node_modules
 .git
 hydroshare/local_settings.py
 config/hydroshare-config.sh
+deploy/pilot/.local
+deploy/pilot/.env
+discovery-atlas/frontend/node_modules
+discovery-atlas/frontend/dist*

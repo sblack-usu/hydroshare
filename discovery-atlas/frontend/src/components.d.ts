@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AuthRedirect: typeof import('./components/account/auth-redirect.vue')['default']
+    'Cd.authorProfile': typeof import('./components/landing-page/cd.author-profile.vue')['default']
     'Cd.footer': typeof import('./components/base/cd.footer.vue')['default']
     'Cd.rangeInput': typeof import('./components/search-results/cd.range-input.vue')['default']
     'Cd.search': typeof import('./components/search/cd.search.vue')['default']
@@ -20,6 +21,8 @@ declare module 'vue' {
     'Cd.searchSidebar': typeof import('./components/search-results/cd.search-sidebar.vue')['default']
     'Cd.spatialCoverageMap': typeof import('./components/search-results/cd.spatial-coverage-map.vue')['default']
     'Cz.login': typeof import('./components/account/cz.login.vue')['default']
+    PilotFileMetadata: typeof import('./components/landing-page/pilot-file-metadata.vue')['default']
+    PilotResource: typeof import('./components/landing-page/pilot-resource.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
   }

@@ -1,0 +1,28 @@
+const {chromium}=require("playwright")
+const fs=require("node:fs")
+const assert=require("node:assert/strict")
+;(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.HEADLESS_CHROME})
+ try{
+ const url="http://127.0.0.1:"+(process.env.PILOT_PORT||19080)
+ const context=await browser.newContext({httpCredentials:{username:"river",password:fs.readFileSync(".local/users/river","utf8").trim(),origin:url}})
+ await context.route("**/*",r=>new URL(r.request().url()).origin===url?r.continue():r.abort())
+ const page=await context.newPage()
+ page.setDefaultTimeout(9000)
+ page.on('response',r=>{if(r.status()>=400) console.log(r.status(),new URL(r.url()).pathname)})
+ page.on('pageerror',e=>console.log(e.message.slice(0,120)))
+ await page.goto(url)
+ const link=page.getByRole("link",{name:"Logan terrain"})
+ await link.waitFor()
+ assert.equal(await page.getByText("ciroh fixture").count(),0)
+ const tab=context.waitForEvent('page')
+ await link.click()
+ const landing=await tab
+ await landing.getByRole("heading",{name:"Logan terrain"}).waitFor()
+ await landing.getByText("logan.tif",{exact:true}).click()
+ await landing.getByText('Band 1',{exact:true}).first().waitFor()
+ await landing.getByText(/EPSG:26912/).first().waitFor()
+ assert.equal(await landing.locator(".file-facts code").innerText().then(s=>s.length),64)
+ console.log("PASS Vue Discover → resource → extracted raster")
+ } finally {await browser.close()}
+})()

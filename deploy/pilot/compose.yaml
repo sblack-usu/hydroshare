@@ -1,0 +1,91 @@
+name: hs-pilot
+x-runtime: &runtime
+  PYTHONPATH: /pilot:/app:/code:/code/hs_extract
+  CELERY_BROKER_URL: redis://redis:6379/0
+  AWS_EC2_METADATA_DISABLED: "true"
+  PYTHONDONTWRITEBYTECODE: "1"
+  AWS_DEFAULT_REGION: us-east-1
+x-source: &source ./runtime:/pilot:ro
+x-api: &api
+  image: hs-pilot-local-api:dev
+  build:
+    context: .
+    additional_contexts:
+      frontend: ../../discovery-atlas/frontend
+  environment: *runtime
+  networks: [local]
+  working_dir: /pilot
+services:
+  minio:
+    image: ${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-02-28T09-55-16Z}
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['export MINIO_ROOT_PASSWORD="$$(cat /run/secrets/password)"; exec minio server /data']
+    environment:
+      MINIO_ROOT_USER: pilotadmin
+    volumes: [minio:/data, "./.local/minio:/run/secrets/password:ro"]
+    networks: [local]
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: [redis:/data]
+    networks: [local]
+  atlas:
+    image: mongodb/mongodb-atlas-local:latest
+    volumes: [atlas:/data/db, search:/data/mongot, config:/data/configdb]
+    networks: [local]
+  initialize:
+    <<: *api
+    volumes: [*source, "./.local/minio:/run/pilot/minio:ro", "../../hs_discover/search_indexes:/indexes:ro"]
+    command: python initialize.py
+    depends_on:
+      minio: {condition: service_started}
+      atlas: {condition: service_healthy}
+  auth:
+    image: ${AUTH_IMAGE:-hs-pilot-auth:dev}
+    build: ../../hs_s3_auth
+    environment: *runtime
+    networks: [local]
+    command: python -m uvicorn fixture_auth:app --host 0.0.0.0 --port 8001 --no-access-log
+    volumes: [*source, "./.local/users:/run/pilot/users:ro", "./.local/remote:/run/pilot/remote:ro", "../../hs_s3_auth/api:/app/api:ro"]
+    depends_on: [redis]
+  s3-proxy:
+    image: ${PROXY_IMAGE:-hs-pilot-proxy:dev}
+    build: ../../hs_s3_proxy
+    environment:
+      <<: *runtime
+      AUTH_SERVICE_URL: http://auth:8001
+    networks: [local, edge]
+    ports: ["127.0.0.1:${PILOT_S3_PORT:-19090}:9000"]
+    volumes: [*source, "./.local/minio:/run/pilot/minio:ro", "./.local/remote:/run/pilot/remote:ro", "../../hs_s3_proxy/api:/app/api:ro"]
+    command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000 --no-access-log
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      auth: {condition: service_started}
+      worker: {condition: service_started}
+  worker:
+    image: ${EXTRACT_IMAGE:-hs-pilot-extract:dev}
+    build: {context: ../.., dockerfile: hs_extract/Dockerfile}
+    working_dir: /code
+    environment: *runtime
+    networks: [local]
+    command: celery -A jobs:app worker -Q extract,s3_events --pool=solo --concurrency=1 --loglevel=WARNING --without-gossip --without-mingle
+    volumes: [*source, "./.local/minio:/run/pilot/minio:ro", "../../hs_extract:/code/hs_extract:ro", "../../hs_event_s3:/code/hs_event_s3:ro", "../../hs_cloudnative_schemas:/code/hs_cloudnative_schemas:ro"]
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+  api:
+    <<: *api
+    command: python -m uvicorn web:app --host 0.0.0.0 --port 8000 --no-access-log
+    ports: ["127.0.0.1:${PILOT_PORT:-19080}:8000"]
+    volumes: [*source, "./.local/users:/run/pilot/users:ro"]
+    networks: [local, edge]
+    depends_on: [s3-proxy]
+networks:
+  local: {internal: true}
+  edge: {}
+volumes:
+  minio: {}
+  redis: {}
+  atlas: {}
+  search: {}
+  config: {}
