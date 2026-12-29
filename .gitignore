@@ -49,3 +49,5 @@ hs_resource_landing/static
 
 /.env
 /tests/ui/dist/
+
+.lab-tls/

@@ -14,7 +14,7 @@ async function verify(host, direct) {
   });
   page.setDefaultTimeout(12000);
   let reads = 0;
-  page.context().on("request", r => { if (r.url().endsWith("/metadata")) reads++; });
+  page.context().on("request", r => { if (r.url().endsWith("/summary")) reads++; });
   const button = name => page.getByRole("button", {name, exact: true});
   await page.goto(direct ? url : origin + "/");
   if (direct) {

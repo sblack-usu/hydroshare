@@ -4,3 +4,5 @@ hydroshare/local_settings.py
 config/hydroshare-config.sh
 .env
 tests/ui/dist
+
+.lab-tls/

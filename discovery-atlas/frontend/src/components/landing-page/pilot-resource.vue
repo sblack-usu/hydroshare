@@ -204,6 +204,10 @@
                         <div v-bind="infoLabelAttr">Metadata:</div>
                         <div v-bind="infoValueAttr">
                           <a :href="api + '/metadata'" target="_blank" rel="noopener">Canonical JSON-LD</a>
+                          <div><a :href="api+'/summary'" target="_blank" rel="noopener">Dataset summary</a></div>
+                          <div v-for="link in data.inventoryLinks" :key="link['hs:kind']">
+                            <a :href="api+'/inventory/'+link['hs:kind']+'?generation='+data['hs:generation']" target="_blank" rel="noopener">{{link.name}}</a>
+                          </div>
                         </div>
                       </v-col>
                     </v-row>
@@ -254,7 +258,7 @@
                       >Refresh files</v-btn
                     >
                     <template v-if="remote === false && !editing">
-                      <v-btn color="primary" size="small" prepend-icon="mdi-upload" :disabled="busy"
+                      <v-btn color="primary" size="small" prepend-icon="mdi-upload" :disabled="busy || listBusy || !tree"
                         @click="uppy?.openDashboard(activeFolder())">Upload files</v-btn>
                       <v-btn size="small" variant="outlined" prepend-icon="mdi-content-copy"
                         :disabled="!explorer?.selectedItems?.length" @click="chooseTransfer('copy')">Copy</v-btn>
@@ -300,6 +304,12 @@
                   </div>
                   <div @click.capture="selectRow" @keydown.capture="selectionKey"
                     @mousedown.capture="guardSelection">
+                  <div v-if="paged" class="d-flex flex-wrap ga-2 mb-2">
+                    <v-btn v-if="prefix" size="small" @click="browse(prefix.split('/').slice(0,-1).join('/'))">Up</v-btn>
+                    <strong>{{prefix || "Content"}}</strong>
+                    <v-btn v-for="folder in folders" :key="folder" size="small" prepend-icon="mdi-folder" @click="browse(folder)">{{folder.split('/').pop()}}</v-btn>
+                    <v-btn v-if="cursor" :disabled="listBusy" size="small" @click="browse(prefix,true)">Load more</v-btn>
+                  </div>
                   <cz-file-explorer
                     v-if="tree"
                     :key="revision"
@@ -318,7 +328,7 @@
                     @download="download"
                   />
                   </div>
-                  <PilotFileMetadata :editable="data.pilotEditable && !editing" :generation="data['hs:generation']" @merged="refresh" :parts="data.hasPart" :api="api" :status="data.creativeWorkStatus.name" />
+                  <PilotFileMetadata :editable="data.pilotEditable && !editing" :generation="data['hs:generation']" @merged="refreshPart" @open-file="loadPart" :parts="listed" :api="api" :status="data.creativeWorkStatus.name" />
                 </div>
               </div>
               <div
@@ -877,45 +887,73 @@ async function get(url: string) {
   if (!r.ok) throw Error();
   return r.json();
 }
-async function refresh() {
-  fileError.value = "";
-  try {
-    if (!editing.value) data.value=await loadRecord();
-    const files = {names:data.value.hasPart.map((p:any)=>p.name),readOnly:!data.value.pilotEditable};
-    remote.value = files.readOnly;
-    fileCount.value = files.names.length;
-    let key = 1;
-    const directory: any = { name: "Content", children: [], key: 0 };
-    for (const path of files.names) {
-      const segments = path.split("/");
-      const name = segments.pop();
-      let parent = directory;
-      for (const folder of segments) {
-        let child = parent.children.find(
-          (c: any) => c.children && c.name === folder,
-        );
-        if (!child) {
-          child = { name: folder, key: key++, children: [], isUploaded:true };
-          parent.children.push(child);
-        }
-        parent = child;
-      }
-      parent.children.push({
-        key: key++,
-        name,
-        serverName: path,
-        etag:data.value.hasPart.find((p:any)=>p.name===path)?.etag,
-        isUploaded: true,
-        file: null,
-      });
-    }
-    tree.value = directory;
-    revision.value++;
-  } catch {
-    fileCount.value = null;
-    tree.value = null;
-    fileError.value = "Files unavailable. Check access and refresh files.";
-  }
+const prefix=ref(""), folders=ref<string[]>([]), cursor=ref(""), listBusy=ref(false)
+const paged=ref(false), listed=ref<any[]>([])
+let serial=0, fileKey=1
+function localPath(path:string){return [prefix.value,path].filter(Boolean).join("/")}
+async function refreshPart(file:any){
+ try{
+   data.value=await loadRecord()
+   await loadPart(file)
+ }catch{fileError.value="Metadata unavailable. Check access and refresh files."}
+}
+async function loadPart(file:any){
+ const gen=data.value["hs:generation"]
+ try{
+   file.pending="Loading metadata…"
+   const path=file.name.split("/").map(encodeURIComponent).join("/")
+   const facts=await get(api+"/parts/"+path+(gen?"?generation="+gen:""))
+   if(gen!==data.value["hs:generation"] || (facts.etag && facts.etag!==file.etag))throw Error()
+   Object.assign(file,facts)
+ }catch{file.pending="Processing or unavailable. Refresh files and try again."}
+}
+async function browse(path:string,append=false){
+ const request=++serial
+ listBusy.value=true
+ try{
+   let page=await get(api+"/directory?"+new URLSearchParams({folder:path,cursor:append?cursor.value:"",recursive:String(!paged.value)}))
+   if(request!==serial)return
+   if(!paged.value && page.cursor){paged.value=true;await browse("");return}
+   if(!append){
+     prefix.value=path;folders.value=[];fileKey=1
+     tree.value={name:"Content",children:[],key:0}
+     listed.value=[]
+     revision.value++
+   }
+   for(const row of page.items){
+     if(row.folder){folders.value.push(row.name);continue}
+     const segments=row.name.split("/")
+     const name=segments.pop()
+     let parent=tree.value
+     if(!paged.value)for(const folder of segments){
+       let child=parent.children.find((x:any)=>x.children && x.name===folder)
+       if(!child){
+         child={name:folder,key:fileKey++,children:[],isUploaded:true}
+         parent.children.push(child)
+       }
+       parent=child
+     }
+     parent.children.push({key:fileKey++,name,serverName:row.name,etag:row.etag,isUploaded:true,file:null})
+     listed.value.push({...row,"@type":"MediaObject"})
+   }
+   cursor.value=page.cursor||""
+   for(const file of listed.value){
+     if(!file.sha256 && (document.getElementById("facts-"+file.name) as HTMLDetailsElement)?.open)void loadPart(file)
+   }
+ }catch{
+   tree.value=null;folders.value=[];listed.value=[];cursor.value=""
+   fileError.value="Files unavailable. Check access and refresh files."
+ }finally{if(request===serial)listBusy.value=false}
+}
+async function refresh(reload:any=true) {
+  fileError.value=""
+  try{
+    if(reload && !editing.value)data.value=await loadRecord()
+    remote.value=!data.value.pilotEditable
+    fileCount.value=data.value["hs:fileCount"]
+    if(!paged.value)paged.value=fileCount.value>100
+    await browse(prefix.value)
+  }catch{fileError.value="Files unavailable. Check access and refresh files."}
 }
 function canDownload(item: any) {
   return !!item.serverName && !item.children;
@@ -1111,13 +1149,13 @@ function selectRow(event: MouseEvent | KeyboardEvent) {
 function chooseTransfer(kind:string){
   operation.value=kind
   selection.value=[...explorer.value.selectedItems]
-  destination.value=selection.value.length===1?explorer.value.getPathString(selection.value[0]):""
+  destination.value=selection.value.length===1?selection.value[0].serverName||explorer.value.getPathString(selection.value[0]):""
   transferOpen.value=true
 }
 function activeFolder(){
   const view=explorer.value
   const item=view.activeDirectoryItem
-  return view.getPathString(item.children?item:view.getParent(item))
+  return localPath(view.getPathString(item.children?item:view.getParent(item)))
 }
 const pathUrl=(path:string)=>root+path.split("/").map(encodeURIComponent).join("/")
 async function loadFilePreview(item:any){
@@ -1129,31 +1167,17 @@ function showMetadata(item:any){
   const section=document.getElementById("facts-"+item.serverName) as HTMLDetailsElement
   if(section){section.open=true;section.scrollIntoView({block:"center"})}
 }
-const pending=new Map<string,boolean>()
 let resync:number
-function waitForFiles(path:string,present=true){
-  pending.set(path,present)
-  clearTimeout(resync)
-  resync=window.setTimeout(async()=>{
-    try{
-      for(let i=0;i<30;i++){
-        const next=await loadRecord()
-        if([...pending].every(([key,exists])=>next.hasPart.some((p:any)=>p.name===key)===exists)){
-          pending.clear();await refresh();return
-        }
-        await new Promise(r=>setTimeout(r,550))
-      }
-    }catch{}
-    pending.clear()
-    fileError.value="Changes accepted. Refresh files to check processing."
-  },550)
+function waitForFiles(_path:string,_present=true){
+ clearTimeout(resync)
+ resync=window.setTimeout(()=>refresh(),1100)
 }
 function uploaded(file:any){waitForFiles(file.meta.dynamic_key)}
 async function uploadFiles(items:any[]){
   const results=[]
   for(const item of items){
     if(item.children){results.push(true);continue}
-    const path=explorer.value.getPathString(item)
+    const path=localPath(explorer.value.getPathString(item))
     try{
       const r=await fetch(pathUrl(path),{method:"PUT",headers:{"Content-Type":"application/octet-stream"},body:item.file})
       if(!r.ok)throw Error()
@@ -1201,7 +1225,7 @@ function deleteFileOrFolder(item:any){return mutate(item,"delete")}
 function renameFileOrFolder(item:any,path:string){
  const parent=explorer.value.getPathString(explorer.value.getParent(item))
  const target=path.includes("/")||path===item.name||!parent?path:parent+"/"+path
- return mutate(item,"move",target)
+ return mutate(item,"move",localPath(target))
 }
 const accessRequired = ref(false)
 const signedOut = ref(false)
@@ -1209,12 +1233,14 @@ async function signIn() {
   if ((await fetch("/api/session?require=true")).ok) location.reload()
 }
 async function loadRecord(){
-  const row=await get(api+"/metadata")
+  const row=await get(api+"/summary")
+  row.inventoryLinks=row.subjectOf.slice(0,2)
+  row.subjectOf=row.subjectOf.slice(2)
   row.pilotEditable=["owner","edit"].includes(role.value)&&row.creativeWorkStatus!=="Published"
   row.creativeWorkStatus={name:row.creativeWorkStatus}
   if(typeof row.creator==="string")row.creator=[{name:row.creator}]
   if(!row.spatialCoverage){
-    const extent=row.hasPart.find((p:any)=>p.subjectOf?.spatialCoverage?.srs?.code==="EPSG:4326")?.subjectOf.spatialCoverage
+    const extent=row["hs:preview"]
     if(extent?.geo?.box){
       const [s,w,n,e]=extent.geo.box.split(" ")
       row.spatialCoverage={...extent,geo:{"@type":"GeoShape",box:[n,e,s,w].join(" ")}}
@@ -1235,7 +1261,7 @@ onMounted(async () => {
       try{data.value=await loadRecord();break}catch{await new Promise(r=>setTimeout(r,400))}
     }
     if(!data.value)throw Error();
-    await refresh();
+    await refresh(false);
   } catch {
     error.value =
       "Resource unavailable. Check access or retry after processing.";

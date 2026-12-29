@@ -7,3 +7,15 @@ Run from the checkout root against a disposable Compose project. Set PROFILE, RE
 * ui contains Playwright scripts and their npm lockfile. start.sh installs Playwright Core.
 * fixtures contains the synthetic raster and its generator.
 * s3_proxy and schemas use their own dependency set. Run the pytest command in the root README separately.
+
+## Snapshot regression tests
+
+Use a disposable checkout and unique Compose project hs-compat-lab-92, REPO_PORT=19460, REPO_S3_PORT=19461, SNAPSHOT_PORT=19462 and DOI_MODE=mock. Export these variables, PROFILE and HEADLESS_CHROME before startup. Run each profile separately with its own volumes. The graph test removes its own synthetic Atlas row. Never target demo volumes.
+
+For the upgrade test, run the old 88022a77d stack first. From the checkout with the new tests run `python3 tests/integration/upgrade.py seed /tmp/hs-compat-$PROFILE.json`. Then update the old checkout to this release and restart with the same settings and volumes. Run `python3 tests/integration/upgrade.py verify /tmp/hs-compat-$PROFILE.json` once. Verification edits the fixture twice and revokes the original collaborator.
+
+```sh
+uv run --with pyld==3.3.0 python tests/integration/graphs.py
+python3 tests/integration/prehistory.py
+python3 tests/integration/wide.py
+```

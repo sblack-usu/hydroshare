@@ -64,7 +64,7 @@ def projection(row):
                 }
                 break
     return {
-        **row,
+        **{k: v for k, v in row.items() if k not in ("files", "hasPart")},
         "identifier": [url],
         "url": url,
         "additionalType": "CompositeResource",

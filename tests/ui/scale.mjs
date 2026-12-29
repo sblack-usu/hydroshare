@@ -24,7 +24,7 @@ try {
   for (const cycle of ["fresh", "reload"]) {
     const start = performance.now();
     const response = p.waitForResponse(
-      (r) => r.url().endsWith("/metadata") && r.status() === 200,
+      (r) => r.url().endsWith("/summary") && r.status() === 200,
     );
     const nav =
       cycle === "fresh" ? p.goto(origin + "/resource-v2/" + rid) : p.reload();
@@ -32,17 +32,19 @@ try {
     const metadata = performance.now() - start;
     await nav;
     const tree = p.locator("#fileExplorer .v-treeview");
-    const folder = tree
+    const paged = Number(count) > 100;
+    const folder = paged ? p.getByRole("button", { name: "basin_00", exact: true }) : tree
       .locator(".v-list-item")
       .filter({ hasText: "basin_00" })
       .first();
     await folder.waitFor();
-    await p
+    if (!paged) await p
       .locator(".file-detail summary")
       .first()
       .waitFor({ state: "attached" });
     const ready = performance.now() - start;
-    await folder.locator(".v-list-item__prepend button").first().click();
+    if (paged) await folder.click();
+    else await folder.locator(".v-list-item__prepend button").first().click();
     await tree
       .getByText(generic ? "station_00000.csv" : "station_00000.tif", {
         exact: true,

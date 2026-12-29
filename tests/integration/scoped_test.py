@@ -86,7 +86,23 @@ denied(
         IfNoneMatch="*",
     )
 )
+
+
+def listing(resource):
+    return client.list_objects_v2(
+        Bucket="repo-data", Prefix=resource + "/data/contents/"
+    )
+
+
+assert [x["Key"] for x in listing(rid)["Contents"]] == [key]
+denied(lambda: listing(other))
+denied(lambda: client.list_objects_v2(Bucket="repo-data"))
+summary = call("/api/resources/" + rid + "/summary")[0]
+for node in summary["subjectOf"][:2]:
+    pack = f"{rid}/.hsjsonld/split/{node['hs:kind']}/{node['hs:indexDigest']}.json"
+    denied(lambda: client.get_object(Bucket="repo-metadata", Key=pack))
 call(access + "?user_id=bob", "DELETE", status=202)
+denied(lambda: listing(rid))
 denied(lambda: client.get_object(Bucket="repo-data", Key=key))
 print(
     "PASS direct signed PUT, extraction, resource scope, reserved keys, validation and live revocation"

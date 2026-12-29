@@ -30,7 +30,8 @@ call(
 )
 until(
     lambda: (
-        current()["survey/one.tif"]["subjectOf"]["variableMeasured"][0]["unit"] == "mm"
+        current()["survey/one.tif"]["subjectOf"]["variableMeasured"][0].get("unit")
+        == "mm"
     )
 )
 subprocess.run(["node", "tests/ui/folder.mjs", rid], check=True)
@@ -42,7 +43,9 @@ for name in names:
 assert call(edits + "final/one.tif")[0] == {"unit": "mm"}
 until(
     lambda: (
-        current()["final/one.tif"]["subjectOf"]["variableMeasured"][0]["unit"] == "mm"
+        "final/one.tif" in current()
+        and current()["final/one.tif"]["subjectOf"]["variableMeasured"][0].get("unit")
+        == "mm"
     )
 )
 print("PASS nested bytes and overrides")

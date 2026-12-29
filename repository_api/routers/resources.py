@@ -7,9 +7,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 
 from repository_api.db import PC, Grant, Resource
 from repository_api.dependencies import ETAG, current, member, storage
+from repository_api.snapshots import Snapshot
 from repository_api.settings import (
     AUTHORED,
-    CANONICAL,
     schema,
 )
 
@@ -67,9 +67,9 @@ def create(metadata: dict, user=Depends(member)):
         404: {"description": "Pending extraction"},
     },
 )
-def canonical(pk: str, user=Depends(current)):
+def canonical(pk: str, generation: str | None = None, user=Depends(current)):
     """Latest derived Dataset JSON-LD and ETag. May return 404 until extraction completes."""
-    return storage(user, pk, CANONICAL)
+    return Snapshot(user, pk, generation).response(full=True)
 
 
 @router.get("/api/resources/{pk}/authored", responses={200: ETAG})

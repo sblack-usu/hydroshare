@@ -128,7 +128,10 @@ def upload(rid, lo, hi, native=False):
     wait("extracts", a + hi - lo)
     elapsed = clock() - start
     if native:
-        wait("merges", b + hi - lo)
+        # Coalescing makes task counts independent of file counts.
+        while http(root + "summary").json()["hs:fileCount"] != hi:
+            assert not db.get("failures") and clock() - start < 600
+            time.sleep(0.5)
     report(
         mode="native" if native else "held",
         rid=rid,

@@ -42,9 +42,10 @@ New authenticated Chromium page, then reload. Ready means the first folder is vi
 Build the images and Vue assets per the repository README first. Supply LAB_API_IMAGE from a compatible local build, keep ports free and confirm the project name and volumes are unused. Use an empty project only. The test harness has privileged storage access and consumes its own held messages. Monitor docker stats and host memory. The last browser reload can crash.
 
 ```sh
-export COMPOSE_PROJECT_NAME=hs-tiff-lab-71 PROFILE=scientific REPO_PORT=19430 REPO_S3_PORT=19431
+export COMPOSE_PROJECT_NAME=hs-tiff-lab-71 PROFILE=scientific REPO_PORT=19430 REPO_S3_PORT=19431 SNAPSHOT_PORT=19432
 export COMPOSE_FILE=compose.yaml:bench/compose.yaml ATLAS_HOSTNAME=atlas DOI_MODE=mock
 export LAB_API_IMAGE=hs-discover-stage-api HEADLESS_CHROME=/path/to/chromium
+sh scripts/tls.sh
 docker compose up -d --no-build
 # Wait until /api/config responds
 lab_worker() { docker compose exec -T worker python -m "bench.$@"; }

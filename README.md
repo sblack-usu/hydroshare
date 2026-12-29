@@ -2,6 +2,8 @@
 
 This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](docs/standalone/STANDALONE.md). See the [endpoint inventory and consolidation decisions](docs/standalone/API.md). Historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.
 
+The landing page reads a small Dataset summary and loads file metadata on demand. [Snapshot contract and upgrades](docs/standalone/INVENTORIES.md) explains manifest resolution and legacy compatibility. Keep the loopback HTTPS port (`SNAPSHOT_PORT`, default 19442) fixed for the lifetime of the volumes. Startup generates a local certificate in .lab-tls. Use its cert.pem as the client trust anchor for test links.
+
 ## Layout
 
 The FastAPI entry point is `repository_api.main:app`. Public endpoints live in `repository_api/routers/` and request, response and metadata schemas in `repository_api/models/`. Shared identity and S3 helpers live in `dependencies.py`. The signed storage gateway, authorization service and Celery worker retain separate processes. Django access relationships remain in `hs_access_control`. The package name avoids shadowing the S3 services' own `api` packages.
@@ -61,7 +63,7 @@ The 372-byte synthetic GeoTIFF can be regenerated with `docker compose exec -T w
 Use a separate checkout with its own ignored .env and these shell exports before startup and testing. The original demo can stay on 19190. Use the same shell settings for all commands and open the port selected below. The failure test intentionally leaves one new private resource locked for reconciliation.
 
 ```sh
-export COMPOSE_PROJECT_NAME=standalone-checkpoint REPO_PORT=19290 REPO_S3_PORT=19291 DOI_MODE=mock
+export COMPOSE_PROJECT_NAME=standalone-checkpoint REPO_PORT=19290 REPO_S3_PORT=19291 SNAPSHOT_PORT=19292 DOI_MODE=mock
 ./start.sh
 ```
 

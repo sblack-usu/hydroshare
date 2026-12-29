@@ -10,8 +10,8 @@ try{
  assert.ok(overrides.get.responses["204"] && overrides.put)
  assert.match(overrides.get.description,/hasPart/)
  const ops=Object.values(spec.paths).flatMap(v=>Object.values(v))
- assert.equal(paths.length,21)
- assert.equal(ops.length,31)
+ assert.equal(paths.length,25)
+ assert.equal(ops.length,35)
  assert.ok(paths.every(path=>path.startsWith('/api/')))
  for(const o of ops){
   assert.ok(o.description&&o.summary&&o.tags.length===1)

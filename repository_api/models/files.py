@@ -1,11 +1,9 @@
 """Schema shared by the S3 proxy, API and worker for a single raster scope."""
 
-import re
 from hashlib import sha256
+import re
 from typing import Annotated, Literal
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
 from repository_api.settings import ENABLED
 
 Text = Annotated[str, Field(min_length=1, max_length=300, pattern=r"\S")]
@@ -64,7 +62,9 @@ def detail_key(generation):
 
 def is_detail(key):
     return bool(
-        re.fullmatch(r"\.hsmetadata/generations/[a-f0-9]{32}/manifest\.json", key)
+        re.fullmatch(
+            r"\.hsmetadata/generations/[a-f0-9]{32}/(?:manifest|dataset)\.json", key
+        )
     )
 
 
@@ -78,3 +78,20 @@ def valid_path(name):
             for segment in name.split("/")
         )
     )
+
+
+def shard(token):
+    # Fixed fanout keeps both manifest roots bounded (mean 39 records per leaf at 5k).
+    return f"{int(token[:2], 16) >> 1:02x}"
+
+
+def blob(kind, sha):
+    return f".hsjsonld/split/{kind}/{sha}.json"
+
+
+def split_key(key):
+    return bool(re.fullmatch(r"\.hsjsonld/split/(files|types)/[a-f0-9]{64}\.json", key))
+
+
+def trace_key(key):
+    return bool(re.fullmatch(r"\.hsjsonld/split/traces/[a-f0-9]{64}\.json", key))

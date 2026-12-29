@@ -15,7 +15,10 @@ edits = root + "/file-metadata-overrides/"
 first = Path("tests/fixtures/test.tif").read_bytes()
 second = subprocess.check_output(
     ["docker", "compose", "exec", "-T", "worker", "python", "-"],
-    input=Path("tests/fixtures/fixture.py").read_text().replace("[1, 2, 3]", "[77, 82, 93]").encode(),
+    input=Path("tests/fixtures/fixture.py")
+    .read_text()
+    .replace("[1, 2, 3]", "[77, 82, 93]")
+    .encode(),
 )
 assert first != second
 
@@ -69,7 +72,12 @@ for action, target in [("copy", "one.tif"), ("move", "two.tif")]:
         status=202,
         **{"If-Match": next_tag},
     )
-    until(lambda: parts()[target]["subjectOf"]["variableMeasured"][0]["name"] == "New")
+    until(
+        lambda: (
+            target in parts()
+            and parts()[target]["subjectOf"]["variableMeasured"][0]["name"] == "New"
+        )
+    )
 until(lambda: name not in parts())
 call(files + name, "PUT", second, status=202)
 until(lambda: name in parts())

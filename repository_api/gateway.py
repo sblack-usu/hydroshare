@@ -1,6 +1,7 @@
 """Deployment-specific policy around the existing proxy's ASGI application."""
 
 from repository_api.models.files import valid_path, is_sidecar, is_detail, RasterEdits
+from repository_api.models.files import split_key, trace_key
 import asyncio
 from uuid import uuid4
 import hashlib
@@ -53,11 +54,34 @@ async def restrict(request, call_next):
     canonical = request.method == "GET" and re.fullmatch(
         rf"/{META}/{RID}/{re.escape(CANONICAL)}", path
     )
-    canonical = canonical or (metadata and request.method == "GET" and is_detail(key))
+    canonical = canonical or (
+        metadata
+        and request.method == "GET"
+        and (is_detail(key) or split_key(key) or trace_key(key))
+    )
+    q = request.query_params
+    listing = (
+        path in ("/" + DATA, "/" + DATA + "/")
+        and request.method == "GET"
+        and q.get("list-type") == "2"
+        and re.fullmatch(rf"{RID}/data/contents/.*", q.get("prefix", ""))
+        and len(q.multi_items()) == len(q)
+        and set(q)
+        <= {
+            "prefix",
+            "list-type",
+            "delimiter",
+            "max-keys",
+            "continuation-token",
+            "encoding-type",
+            "start-after",
+        }
+    )
+
     if (
-        not (authored or data or canonical)
+        not (authored or data or canonical or listing)
         or request.method not in {"GET", "HEAD", "PUT", "DELETE"}
-        or request.query_params
+        or (request.query_params and not listing)
     ):
         return error(403, "AccessDenied")
     if not headers.get("authorization") or any(

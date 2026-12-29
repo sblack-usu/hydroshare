@@ -1,4 +1,5 @@
 from repository_api.models.files import is_sidecar, is_detail
+from repository_api.models.files import trace_key, split_key
 from datetime import datetime, timezone
 from fastapi import FastAPI
 from api.routers.events import router
@@ -14,13 +15,23 @@ app.include_router(router, prefix="/s3")
 def verify(payload: dict):
     key = payload["auth_info"]["access_key"]
     pieces = key.split(":")
+    # Split packs can contain superseded records. Only the snapshot resolver
+    # gets a signed internal key. It walks the authorized dataset root.
+    internal = len(pieces) == 4 and pieces[-1] == "snapshot"
+    if internal:
+        pieces.pop()
+    if split_key(payload["path"].split("/", 3)[-1]) and not internal:
+        return {"allow": False}
     if len(pieces) != 3 or not pieces[2].isdigit() or len(pieces[2]) > 12:
         return {"allow": False}
     username, rid, expires = pieces
-    if (
-        int(expires) < datetime.now(timezone.utc).timestamp()
-        or payload["path"].split("/")[2] != rid
-    ):
+    path = payload["path"]
+    target = (
+        payload["query_params"].get("prefix", "").partition("/")[0]
+        if path.rstrip("/") == "/" + DATA
+        else (path.split("/") + [""])[2]
+    )
+    if int(expires) < datetime.now(timezone.utc).timestamp() or target != rid:
         return {"allow": False}
     user = User.objects.filter(username=username, is_active=True).first()
     if not user:
@@ -46,12 +57,14 @@ def authorize(payload: dict):
     allowed = False
     if user and resource:
         level = privilege(user, resource)
-        read = check["action"] in ("s3:GetObject", "s3:HeadObject")
+        read = check["action"] in ("s3:GetObject", "s3:HeadObject", "s3:ListBucket")
         writable = (check["bucket"] == DATA and key.startswith("data/contents/")) or (
             check["bucket"] == META and key == AUTHORED
         )
-        canonical = check["bucket"] == META and key == CANONICAL
-        if check["bucket"] == META and (is_detail(key) or is_sidecar(key)):
+        canonical = check["bucket"] == META and (key == CANONICAL or split_key(key))
+        if check["bucket"] == META and (
+            is_detail(key) or trace_key(key) or is_sidecar(key)
+        ):
             editable = level <= PC.CHANGE
             return {
                 "result": {

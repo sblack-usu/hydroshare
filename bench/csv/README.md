@@ -42,9 +42,10 @@ Chromium completed both cycles with a 2,560 MiB V8 old-space cap. Reload heap re
 Follow the [benchmark setup](../README.md#reproduce-in-an-empty-isolated-project) with unused ports, built local images, Vue assets, a local Chromium executable and an empty disposable project. The test uses privileged access within its isolated worker. Do not run against an existing repository.
 
 ```sh
-export COMPOSE_PROJECT_NAME=hs-csv-lab-82 PROFILE=generic REPO_PORT=19430 REPO_S3_PORT=19431
+export COMPOSE_PROJECT_NAME=hs-csv-lab-82 PROFILE=generic REPO_PORT=19430 REPO_S3_PORT=19431 SNAPSHOT_PORT=19432
 export COMPOSE_FILE=compose.yaml:bench/compose.yaml ATLAS_HOSTNAME=atlas DOI_MODE=mock
 export LAB_API_IMAGE=hs-discover-stage-api HEADLESS_CHROME=/path/to/chromium
+sh scripts/tls.sh
 docker compose up -d --no-build
 # Wait for /api/config to respond on port 19430.
 csv_worker() { docker compose exec -T worker python -m "bench.$@"; }

@@ -1,12 +1,13 @@
 <template>
   <section v-if="files.length" class="file-facts" aria-labelledby="file-facts-title">
     <h3 id="file-facts-title" class="text-subtitle-1 font-weight-bold">Extracted metadata</h3>
-    <details v-for="file in files" :key="file.name" :id="'facts-'+file.name" class="file-detail">
+    <details v-for="file in files" :key="file.name" :id="'facts-'+file.name" class="file-detail" @toggle="opened($event,file)">
       <summary>
         <strong>{{ file.name }}</strong>
         <span>{{ file.description || file.encodingFormat || "File details" }}</span>
       </summary>
-      <div class="facts-body">
+      <div v-if="!file.sha256" role="status">{{ file.pending || "Loading metadata…" }}</div>
+      <div v-else class="facts-body">
         <v-btn size="small" variant="outlined" @click="showUrl(file.name)">Get file URL</v-btn>
         <dl>
           <div><dt>Source</dt><dd>MinIO</dd></div>
@@ -17,7 +18,7 @@
           </div>
         </dl>
         <template v-if="file.subjectOf?.variableMeasured?.length">
-          <RasterOverrides :api="api" :file="file" :editable="editable" :generation="generation" @merged="$emit('merged')"/>
+          <RasterOverrides :api="api" :file="file" :editable="editable" :generation="generation" @merged="$emit('merged',file)"/>
           <h4>Raster bands</h4>
           <v-table density="compact">
             <thead><tr><th>Band</th><th>Data type</th><th>Dimensions</th></tr></thead>
@@ -54,7 +55,10 @@ import { computed, ref } from "vue";
 import RasterOverrides from "./raster-overrides.vue";
 import FileUrlDialog from "./cd.file-url-dialog.vue";
 const props = defineProps<{ parts: any[]; api: string; status: string; editable:boolean; generation?:string }>();
-defineEmits(["merged"]);
+const emit=defineEmits(["merged","openFile"]);
+function opened(e:Event,file:any){
+  if((e.target as HTMLDetailsElement).open && !file.sha256) emit("openFile",file)
+}
 const dialog = ref(false);
 const url = ref("");
 function showUrl(name: string) {

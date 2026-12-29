@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+sh scripts/tls.sh
 if [ ! -e .env ]; then
   umask 077
   for key in STORE_KEY SIGN_KEY BOB; do

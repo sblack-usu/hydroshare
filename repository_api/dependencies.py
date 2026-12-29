@@ -1,3 +1,4 @@
+import hashlib
 import re
 import time
 
@@ -42,25 +43,31 @@ def resource_for(pk, user, needed=PC.VIEW):
     return resource
 
 
-def credentials(user, pk):
+def credentials(user, pk, internal=False):
     key = f"{user.username}:{pk}:{int(time.time()) + 900}"
+    if internal:
+        key += ":snapshot"
     return {"aws_access_key_id": key, "aws_secret_access_key": signing_key(key)}
 
 
-def storage(user, pk, key, body=None, match=None, delete=False):
+def proxy_client(user, pk):
     """All storage policy is enforced downstream by the signed proxy."""
     if not re.fullmatch(RID, pk):
         raise HTTPException(404)
-    client = boto3.client(
+    return boto3.client(
         "s3",
         endpoint_url="http://proxy:9000",
-        **credentials(user, pk),
+        **credentials(user, pk, internal=True),
         config=Config(
             s3={"addressing_style": "path"},
             request_checksum_calculation="when_required",
             retries={"total_max_attempts": 1},
         ),
     )
+
+
+def storage(user, pk, key, body=None, match=None, delete=False, client=None):
+    client = client or proxy_client(user, pk)
     target = dict(
         Bucket=DATA if key.startswith("data/contents/") else META, Key=pk + "/" + key
     )
@@ -114,8 +121,13 @@ def file_key(name):
 def current_sidecar(user, pk, part):
     current = storage(user, pk, file_key(part["name"]))
     identity = current.headers.get("X-File-Identity")
-    if identity != part.get("hs:fileIdentity") or (
-        part.get("etag") and current.headers["etag"] != part["etag"]
+    if (
+        (
+            not part.get("etag")
+            and hashlib.sha256(current.body).hexdigest() != part["sha256"]
+        )
+        or identity != part.get("hs:fileIdentity")
+        or (part.get("etag") and current.headers["etag"] != part["etag"])
     ):
         raise HTTPException(409, "File changed. Wait for extraction before editing.")
     return sidecar(scope(part["name"]), identity)

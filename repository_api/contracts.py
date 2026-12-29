@@ -7,6 +7,11 @@ from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel, TypeAdapter
 
 from repository_api.models.responses import (
+    SummaryDataset,
+    InventoryGraph,
+    Export,
+    FileTrace,
+    FileFacts,
     CanonicalDataset,
     Configuration,
     Created,
@@ -40,6 +45,31 @@ READER = (
 )
 GROUPS = "Groups & membership"
 OPS = {
+    "summary": (
+        META,
+        "Read compact dataset metadata",
+        READ + " No inline files. Follow subjectOf MediaObjects for this generation.",
+        [403, 404, 409],
+    ),
+    "directory": (
+        FILES,
+        "List a live directory",
+        READ + " Follow cursor for subsequent pages.",
+        [400, 403, 404],
+    ),
+    "file_record": (
+        META,
+        "Read a snapshot file",
+        READ + " Use the exact relative path. Older revisions require edit rights.",
+        [403, 404, 409],
+    ),
+    "inventory": (
+        META,
+        "Read a linked JSON-LD manifest or full export",
+        READ
+        + " Resolve subjectOf links explicitly. Older snapshots require edit rights.",
+        [403, 404, 409],
+    ),
     "find_groups": (
         GROUPS,
         "Find groups and invitations",
@@ -251,6 +281,12 @@ OPS = {
     ),
 }
 PARAMS = {
+    "recursive": "List descendant files instead of one directory level.",
+    "kind": "files, types or export.",
+    "identity": "Optional expected file incarnation.",
+    "cursor": "Continuation token from the last live directory page.",
+    "limit": "Rows per page, up to 250.",
+    "folder": "Relative folder path without a trailing slash.",
     "x-file-identity": "Selected hasPart item's hs:fileIdentity or legacy for a pre-upgrade file. Mismatch gives 409.",
     "gid": "Local group ID from Find groups.",
     "uid": "Existing group member's numeric user ID.",
@@ -298,7 +334,10 @@ RESULTS = {
     "scoped_credentials": ScopedKey,
     "workspace": MyResources,
     "canonical": CanonicalDataset,
-    "manifest": GenerationManifest,
+    "manifest": GenerationManifest | FileTrace,
+    "inventory": InventoryGraph | Export,
+    "summary": SummaryDataset,
+    "file_record": FileFacts,
     "search": list[Hit] | Facets | list[Hint],
 }
 EXAMPLES = {
@@ -378,6 +417,10 @@ def enrich(spec):
             if name in (
                 "session",
                 "canonical",
+                "summary",
+                "inventory",
+                "file_record",
+                "directory",
                 "authored",
                 "permission",
                 "download",
@@ -437,7 +480,9 @@ def enrich(spec):
             )
             if name in RESULTS:
                 mime = (
-                    "application/ld+json" if name == "canonical" else "application/json"
+                    "application/ld+json"
+                    if name in ("canonical", "summary", "inventory")
+                    else "application/json"
                 )
                 success["content"] = {mime: {"schema": schema(RESULTS[name])}}
             if name == "download":

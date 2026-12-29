@@ -259,7 +259,7 @@ const rows = computed(() =>
       {
         id: r.id,
         name: d.name,
-        files: d.hasPart?.length || 0,
+        files: d["hs:fileCount"] || 0,
         author,
         dateCreated: d.dateCreated,
         dateModified: d.dateModified,
@@ -294,7 +294,7 @@ async function refresh(force = false) {
     async function read() {
       while (queue.length && seq === revision) {
         const r = queue.shift();
-        const response = await fetch("/api/resources/" + r.id + "/metadata");
+        const response = await fetch("/api/resources/" + r.id + "/summary");
         if (response.ok) {
           const doc = await response.json();
           if (seq === revision) documents.value[r.id] = doc;

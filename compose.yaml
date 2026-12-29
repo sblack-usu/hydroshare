@@ -5,6 +5,7 @@ x-common: &common
   AWS_DEFAULT_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: "true"
   PYTHONDONTWRITEBYTECODE: "1"
+  SNAPSHOT_ORIGIN: https://127.0.0.1:${SNAPSHOT_PORT:-19442}
   PROFILE: ${PROFILE:-generic}
 x-app: &app
   image: ${REPOSITORY_API_IMAGE:-${COMPOSE_PROJECT_NAME}-api}
@@ -93,6 +94,15 @@ services:
       redis: {condition: service_started}
   api:
     <<: *app
+    volumes:
+      - ./repository_api:/repo/repository_api:ro
+      - ./tests:/repo/tests:ro
+      - ./.lab-tls:/tls:ro
+      - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
+      - ./hs_access_control:/repo/hs_access_control:ro
+      - ./hs_s3_auth/api:/repo/hs_s3_auth/api:ro
+      - ./discovery-atlas/frontend/dist:/vue:ro
+      - db:/db
     environment:
       <<: *common
       SIGN_KEY: ${SIGN_KEY}
@@ -102,8 +112,8 @@ services:
       DATACITE_TEST_PREFIX: ${DATACITE_TEST_PREFIX:-}
       DATACITE_TEST_PUBLISHER: ${DATACITE_TEST_PUBLISHER:-}
       DATACITE_TEST_LANDING: ${DATACITE_TEST_LANDING:-}
-    command: uvicorn repository_api.main:app --host 0.0.0.0 --port 8000
-    ports: ["127.0.0.1:${REPO_PORT:-19190}:8000"]
+    command: ["sh","-c","uvicorn repository_api.main:app --host 0.0.0.0 --port 8443 --ssl-keyfile /tls/key.pem --ssl-certfile /tls/cert.pem & exec uvicorn repository_api.main:app --host 0.0.0.0 --port 8000"]
+    ports: ["127.0.0.1:${REPO_PORT:-19190}:8000","127.0.0.1:${SNAPSHOT_PORT:-19442}:8443"]
     depends_on: [proxy, worker]
 volumes:
   db:

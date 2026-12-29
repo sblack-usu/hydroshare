@@ -23,7 +23,7 @@
     <a
       v-if="editable && generation"
       class="ms-2 text-caption"
-      :href="api + '/generations/' + generation"
+      :href="api + '/generations/' + generation + '?name=' + encodeURIComponent(file.name)"
       target="_blank"
       rel="noopener"
       >Source revisions and merge details</a
@@ -187,13 +187,13 @@ async function save() {
     const accepted = response.headers.get("etag");
     for (let i = 0; i < 24; i++) {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      const doc = await (await fetch(props.api + "/metadata")).json();
+      const doc = await (await fetch(props.api + "/parts/" + props.file.name.split("/").map(encodeURIComponent).join("/"))).json();
       if (!doc["hs:generation"] || doc["hs:generation"] === props.generation)
         continue;
       const manifest = await (
-        await fetch(props.api + "/generations/" + doc["hs:generation"])
+        await fetch(props.api + "/generations/" + doc["hs:generation"]+"?name="+encodeURIComponent(props.file.name))
       ).json();
-      const file = doc.hasPart.find((x) => x.name === props.file.name);
+      const file = doc;
       if (manifest.inputs?.[file?.["hs:scope"] + ":user"]?.etag === accepted) {
         emit("merged");
         notice.value = "File metadata updated.";

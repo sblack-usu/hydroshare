@@ -10,6 +10,7 @@ from repository_api.routers import (
     files,
     groups,
     identity,
+    inventory,
     publication,
     resources,
     workspace,
@@ -35,6 +36,7 @@ async def protect(request: Request, call_next):
 
 for module in (
     identity,
+    inventory,
     resources,
     files,
     access,

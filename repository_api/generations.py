@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from botocore.exceptions import ClientError
 from repository_api.models.files import RasterEdits, detail_key, scope, sidecar
+
 from repository_api.settings import AUTHORED, CANONICAL, META, ENABLED, schema
 
 CONTEXT = {
@@ -153,6 +154,8 @@ class Generation:
             return None
         self.observed[key] = result["ETag"]
         raw = result["Body"].read()
+        if key == CANONICAL:
+            self.previous_bytes = raw
         self.hashes[key] = digest(raw)
         return json.loads(raw)
 
@@ -256,17 +259,53 @@ class Generation:
         if result["Body"].read() != data:
             raise ValueError("Generation verification failed")
 
+    def predecessor(self):
+        if not self.previous:
+            return None
+        if self.previous.get("hs:generation"):
+            return self.previous["hs:generation"]
+        # Records from before generation tracking get a content-derived ID.
+        # Archive the exact observed bytes once. Never invent source revisions.
+        version = self.hashes[CANONICAL][:32]
+        key = detail_key(version)
+        output = key.replace("manifest.json", "dataset.json")
+        receipt = {
+            "generation": version,
+            "legacy": True,
+            "predecessor": None,
+            "output": {"key": output, "sha256": self.hashes[CANONICAL]},
+            "inputs": {},
+            "values": [],
+            "activity": {},
+            "policy": {},
+        }
+        for name, data in ((output, self.previous_bytes), (key, encode(receipt))):
+            try:
+                self.retain(name, data)
+            except ClientError as exc:
+                if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                    raise
+                actual = self.s3.get_object(Bucket=META, Key=self.root + name)[
+                    "Body"
+                ].read()
+                if actual != data:
+                    raise ValueError("Conflicting historical object") from exc
+        return version
+
     def promote(self, doc):
-        previous_files = {p["name"] for p in (self.previous or {}).get("hasPart", [])}
-        for name in previous_files - {p["name"] for p in doc["hasPart"]}:
-            if not self.fetch(
-                ".hsmetadata/deleted/" + scope(name) + ".json", optional=True
-            ):
-                raise ValueError("Missing extraction input")
+        if "hasPart" in doc:
+            previous_files = {
+                p["name"] for p in (self.previous or {}).get("hasPart", [])
+            }
+            for name in previous_files - {p["name"] for p in doc["hasPart"]}:
+                if not self.fetch(
+                    ".hsmetadata/deleted/" + scope(name) + ".json", optional=True
+                ):
+                    raise ValueError("Missing extraction input")
         system = {
             k: v for k, v in doc.items() if k not in self.resource and k != "hasPart"
         }
-        system["hasPart"] = [p["hs:scope"] for p in doc["hasPart"]]
+
         self.system("resource", ".hsmetadata/system_metadata.json", system)
         summary = []
         record = self.trace("resource", summary)
@@ -277,7 +316,10 @@ class Generation:
                 record(key, ["system"], "protected")
         doc.update(
             {
-                "@context": ["https://schema.org", CONTEXT],
+                "@context": [
+                    "https://schema.org",
+                    {**CONTEXT, "hs:preview": {"@id": "hs:preview", "@type": "@json"}},
+                ],
                 "hs:sources": summary,
                 "hs:generation": self.id,
                 "hs:manifest": link(
@@ -299,9 +341,10 @@ class Generation:
             "@id": "urn:hs:generation:" + self.id,
             "@type": "prov:Entity",
             "generation": self.id,
-            "predecessor": (self.previous or {}).get("hs:generation"),
+            "predecessor": self.predecessor(),
             "processed": self.now,
             "inputs": self.inputs,
+            "traceRoot": getattr(self, "trace_root", None),
             "values": self.traces,
             "activity": {
                 **self.activity,
@@ -319,7 +362,9 @@ class Generation:
                 p.name: digest(p.read_bytes())
                 for p in (
                     Path(__file__),
-                    Path(__file__).with_name("jobs.py"),
+                    Path("repository_api/jobs.py"),
+                    Path("repository_api/inventory.py"),
+                    Path("repository_api/semantics.py"),
                     Path("hs_extract/standalone_raster.py"),
                 )
             },

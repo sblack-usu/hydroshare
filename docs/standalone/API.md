@@ -1,6 +1,6 @@
 # Standalone API inventory
 
-At 3e24e65be Swagger listed 21 paths and 26 method/path pairs. The cleanup at bbb7084a2 left 16 paths and 23 operations across seven groups. The membership workflows add five paths and eight operations, giving **21 paths and 31 operations** in eight groups. Five GET routes were consolidated and two file operations were added. Each Discover operation selector counts as part of one parameterized path.
+At 3e24e65be Swagger listed 21 paths and 26 method/path pairs. The cleanup at bbb7084a2 left 16 paths and 23 operations across seven groups. The membership workflows add five paths and eight operations, giving 21 paths and 31 operations in eight groups. Snapshot reads add four paths for **25 paths and 35 operations**. Five GET routes were consolidated and two file operations were added. Each Discover operation selector counts as part of one parameterized path.
 
 Use /docs for examples and /openapi.json for the generated contract. All application operations start with /api. In the table, R expands to /api/resources/{pk}. Keep trailing slashes where shown.
 
@@ -10,7 +10,11 @@ Use /docs for examples and /openapi.json for the generated contract. All applica
 | /api/session | GET | App and private links. Check identity or challenge with require=true. |
 | /api/resources | POST | Create dialog. Allocate a private resource and submit initial metadata. |
 | /api/my-resources | GET | My Resources and Collaborate. Local grants, groups and visible relationships. |
-| R/metadata | GET | Landing page, listings and external clients. Read canonical JSON-LD. |
+| R/metadata | GET | Compatible full metadata including hasPart and extracted fields. Optional generation. |
+| R/summary | GET | Landing and workspace. Small Dataset with pinned inventory links. |
+| R/inventory/{kind} | GET | Resolve files, types or export graphs at a generation. See [resolution](INVENTORIES.md). |
+| R/parts/{name} | GET | Load one relative file with effective metadata at a generation. |
+| R/directory | GET | File browser. Live paginated S3 listing including pending uploads. |
 | R/authored | GET, PUT | Resource editor. Read and conditionally replace authored fields. |
 | R/file-metadata-overrides/{name} | GET, PUT | Scientific file editor. Read and conditionally set or reset GeoTIFF overrides. |
 | R/generations/{generation} | GET | Provenance panel. Protected source and merge detail. |

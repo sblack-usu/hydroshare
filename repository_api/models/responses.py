@@ -156,3 +156,43 @@ class Hint(BaseModel):
 
 class Problem(BaseModel):
     detail: str | list[dict]
+
+
+class InventoryLink(BaseModel):
+    id: str = Field(alias="@id")
+    kind: Literal["MediaObject"] = Field(alias="@type")
+    name: str
+    contentUrl: Reference
+    encodingFormat: Literal["application/ld+json"]
+    about: Reference
+    role: Literal["files", "types"] = Field(alias="hs:kind")
+    digest: str = Field(alias="hs:indexDigest")
+    count: int = Field(alias="hs:itemCount")
+
+
+class InventoryGraph(BaseModel):
+    context: list = Field(alias="@context")
+    graph: list[dict] = Field(alias="@graph")
+
+
+class SummaryDataset(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    context: str | list = Field(alias="@context")
+    kind: Literal["Dataset"] = Field(alias="@type")
+    identifier: str
+    name: str
+    subjectOf: list[InventoryLink | dict]
+    count: int = Field(alias="hs:fileCount")
+    creativeWorkStatus: Literal["Published", "Private"]
+    generation: str | None = Field(None, alias="hs:generation")
+    manifest: Reference | None = Field(None, alias="hs:manifest")
+
+
+class Export(SummaryDataset):
+    hasPart: list[dict]
+
+
+class FileTrace(BaseModel):
+    generation: str
+    inputs: dict[str, dict]
+    values: list[SelectedValue]

@@ -1,5 +1,12 @@
 from hs_extract.hsextract.utils.s3 import _build_media_object
 import hashlib
+import os
+import redis
+from time import monotonic
+from repository_api.inventory import revise, read
+from repository_api.semantics import manifests
+from repository_api.settings import AUTHORED
+from repository_api.models.files import scope
 from repository_api.models.files import is_sidecar
 from repository_api.generations import Generation
 from datetime import datetime, timezone
@@ -31,6 +38,16 @@ app.conf.update(include=[], task_acks_late=True, worker_prefetch_multiplier=1)
 retry = dict(
     autoretry_for=(Exception,), retry_backoff=True, max_retries=5, ignore_result=True
 )
+
+
+pending = redis.Redis.from_url(os.environ["CELERY_BROKER_URL"], decode_responses=True)
+
+
+def changed(rid, token):
+    if token:
+        pending.sadd("dirty:" + rid, token)
+    if pending.set("scheduled:" + rid, 1, nx=True, ex=600):
+        sync.apply_async(args=[rid], countdown=0.6 if token else 0)
 
 
 def put(key, value):
@@ -90,7 +107,7 @@ def extract(bucket, object_path, **event):
                 {"removed": datetime.now(timezone.utc).isoformat()},
             )
             s3.delete_object(Bucket=META, Key=rid + "/extracted/" + token + ".json")
-            sync.delay(rid)
+            changed(rid, token)
             return
         data = obj["Body"].read()
         part = _build_media_object(
@@ -137,24 +154,26 @@ def extract(bucket, object_path, **event):
                 "observed": datetime.now(timezone.utc).isoformat(),
             },
         )
-    sync.delay(rid)
+    changed(
+        rid,
+        scope(name.removeprefix("data/contents/"))
+        if bucket == DATA
+        else (None if name == AUTHORED else name.split("/")[2]),
+    )
 
 
 @app.task(name="hs_event_s3.tasks.sync_discovery_collection", **retry)
 def sync(rid):
+    started = monotonic()
+    pending.delete("scheduled:" + rid)
+    dirty = pending.smembers("dirty:" + rid)
     response = requests.get("http://auth:8001/state/" + rid, timeout=5)
     response.raise_for_status()
     state = response.json()
     now = datetime.now(timezone.utc).isoformat()
     generation = Generation(s3, rid, now)
     authored = dict(generation.resource)
-    parts = [
-        generation.file(row["Key"][len(rid) + 1 :])
-        for page in s3.get_paginator("list_objects_v2").paginate(
-            Bucket=META, Prefix=rid + "/extracted/"
-        )
-        for row in page.get("Contents", [])
-    ]
+    refs, extent, files, delta = revise(generation, dirty)
     previous = generation.previous
     if isinstance(authored.get("creator"), str):
         authored["creator"] = [{"name": authored["creator"], "@type": "Person"}]
@@ -170,8 +189,12 @@ def sync(rid):
         "@type": "Dataset",
         "@id": UUID(hex=rid).urn,
         "identifier": state["doi"] or rid,
-        "hasPart": parts,
+        "hs:fileCount": refs["files"]["count"],
+        **({"hs:preview": extent} if extent else {}),
         **authored,
+        "subjectOf": list(manifests(rid, generation.id, UUID(hex=rid).urn, refs))
+        + authored.get("subjectOf", []),
+        "hs:inventoryVersion": 1,
         "creativeWorkStatus": "Published" if state["published"] else "Private",
     }
     latest = requests.get("http://auth:8001/state/" + rid, timeout=5)
@@ -179,24 +202,13 @@ def sync(rid):
     if state != latest.json():
         raise ValueError("Lifecycle changed")
     generation.promote(doc)
-    # Keep protected provenance and its summary out of the existing Discover projection.
-    doc = {k: v for k, v in doc.items() if not k.startswith(("hs:", "prov:"))}
-    doc["hasPart"] = [
-        {
-            "name": p["name"],
-            **(
-                {
-                    "subjectOf": {
-                        "spatialCoverage": p["subjectOf"].get("spatialCoverage", {})
-                    }
-                }
-                if "subjectOf" in p
-                else {}
-            ),
-        }
-        for p in parts
-    ]
-    raster = any("subjectOf" in p for p in parts)
+    indexed = monotonic()
+    old = catalog.find_one({"_id": rid}, {"generation": 1})
+    card = {
+        k: v
+        for k, v in doc.items()
+        if k != "subjectOf" and not k.startswith(("hs:", "prov:"))
+    }
     people = [
         p["name"]
         for p in doc.get("creator", []) + doc.get("contributor", [])
@@ -205,17 +217,47 @@ def sync(rid):
     funders = [
         f.get("funder", {}).get("name") or f.get("name") for f in doc.get("funding", [])
     ]
-    types = (["file"] if parts else []) + (["GeoTIFF"] if raster else [])
-    catalog.replace_one(
-        {"_id": rid},
-        {
-            **doc,
-            "raster": raster,
-            "people": people,
-            "funders": funders,
-            "content_types": types,
-            "firstAuthor": next(iter(people), ""),
-            "files": [p["name"] for p in parts],
-        },
-        upsert=True,
+    raster = bool(refs["types"]["count"])
+    card.update(
+        people=people,
+        funders=funders,
+        raster=raster,
+        firstAuthor=next(iter(people), ""),
+        content_types=(["file"] if files else []) + (["GeoTIFF"] if raster else []),
+        generation=generation.id,
+        fileCount=refs["files"]["count"],
+        hasPart=[{"subjectOf": {"spatialCoverage": extent}}] if extent else [],
+    )
+    if (
+        not old
+        or old.get("generation") != (previous or {}).get("hs:generation")
+        or delta
+    ):
+        card["files"] = [
+            p["name"]
+            for row in files.values()
+            for p in read(generation, "files", row["sha256"]).values()
+        ]
+        catalog.replace_one({"_id": rid}, card, upsert=True)
+    else:
+        # Keep matching names in Atlas, avoid resending them for description/override changes.
+        stale = {
+            k: ""
+            for k in (previous or {})
+            if k not in card and not k.startswith(("hs:", "prov:"))
+        }
+        catalog.update_one({"_id": rid}, {"$set": card, "$unset": stale})
+    if dirty:
+        pending.srem("dirty:" + rid, *dirty)
+    pending.set(
+        "timing:" + rid,
+        json.dumps(
+            {
+                "dirty": len(dirty),
+                "merge_s": indexed - started,
+                "index_write_s": monotonic() - indexed,
+                "generation": generation.id,
+            }
+        ),
+        ex=3600,
     )

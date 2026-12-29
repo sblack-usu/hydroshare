@@ -1,4 +1,3 @@
-import json
 import re
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
@@ -11,10 +10,10 @@ from repository_api.dependencies import (
     member,
     storage,
 )
-from repository_api.models.files import RasterEdits, detail_key, scope, sidecar
+from repository_api.models.files import RasterEdits, scope, sidecar
+from repository_api.snapshots import Snapshot
 from repository_api.models.transfers import Transfer, Transferred
 from repository_api.settings import (
-    CANONICAL,
     ENABLED,
     RID,
 )
@@ -28,11 +27,8 @@ def raster_key(pk, name, user, expected=None):
     file_key(name)
     if "GeoTIFF" not in ENABLED:
         raise HTTPException(404, "GeoTIFF disabled")
-    doc = json.loads(storage(user, pk, CANONICAL).body)
-    part = next(
-        (p for p in doc["hasPart"] if p["name"] == name and "subjectOf" in p), None
-    )
-    if not part:
+    part = Snapshot(user, pk).part(name)
+    if "subjectOf" not in part:
         raise HTTPException(404, "No extracted GeoTIFF")
     if expected and part.get("hs:fileIdentity", "legacy") != expected:
         raise HTTPException(409, "File identity changed. Reload before editing.")
@@ -97,11 +93,11 @@ def write_edits(
 
 
 @router.get("/api/resources/{pk}/generations/{generation}")
-def manifest(pk: str, generation: str, user=Depends(current)):
+def manifest(pk: str, generation: str, name: str | None = None, user=Depends(current)):
     """Protected immutable generation detail. The S3 proxy checks current editor or owner access."""
     if not re.fullmatch(RID, generation):
         raise HTTPException(404)
-    return storage(user, pk, detail_key(generation))
+    return Snapshot(user, pk, generation, protected=True).detail_response(name)
 
 
 @router.put("/api/resources/{pk}/files/{name:path}", status_code=202)
@@ -116,8 +112,10 @@ def upload(
 
 
 @router.get("/api/resources/{pk}/files/{name:path}")
-def download(pk: str, name: str, user=Depends(current)):
+def download(pk: str, name: str, identity: str | None = None, user=Depends(current)):
     result = storage(user, pk, file_key(name))
+    if identity and result.headers.get("X-File-Identity", "legacy") != identity:
+        raise HTTPException(409, "Historical bytes unavailable")
     result.headers["Content-Disposition"] = "attachment"
     return result
 

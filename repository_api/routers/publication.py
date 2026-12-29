@@ -5,11 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from repository_api import doi
 from repository_api.db import PC, Resource
-from repository_api.dependencies import current_sidecar, member, resource_for, storage
-from repository_api.models.files import detail_key, scope
+from repository_api.dependencies import member, resource_for, storage
+from repository_api.snapshots import Snapshot
 from repository_api.settings import (
     AUTHORED,
-    CANONICAL,
     schema,
 )
 
@@ -36,27 +35,15 @@ def publish(pk: str, user=Depends(member)):
         ):
             raise HTTPException(409, "Deposit pending reconciliation")
         try:
-            doc = json.loads(storage(user, pk, CANONICAL).body)
+            snap = Snapshot(user, pk, protected=True)
+            doc = snap.doc
+            snap.check_publication()
             authored = json.loads(storage(user, pk, AUTHORED).body)
-            rasters = [p for p in doc.get("hasPart", []) if p.get("subjectOf")]
-            if rasters:
-                inputs = {}
-                if doc.get("hs:generation"):
-                    key = detail_key(doc["hs:generation"])
-                    inputs = json.loads(storage(user, pk, key).body)["inputs"]
-                for part in rasters:
-                    token = scope(part["name"])
-                    expected = inputs.get(token + ":user", {}).get("etag")
-                    user_key = current_sidecar(user, pk, part)
-                    try:
-                        actual = storage(user, pk, user_key).headers["etag"]
-                    except HTTPException as exc:
-                        if exc.status_code != 404:
-                            raise
-                        actual = None
-                    if actual != expected:
-                        raise HTTPException(409, "Wait for file metadata merge")
-            if {k: doc[k] for k in schema["properties"] if k in doc} != authored:
+            projection = {k: doc[k] for k in schema["properties"] if k in doc}
+            related = projection.pop("subjectOf", [])[2:]
+            if related or "subjectOf" in authored:
+                projection["subjectOf"] = related
+            if projection != authored:
                 raise HTTPException(409, "Wait for canonical metadata")
         except Exception:
             Resource.objects.filter(pk=pk, doi="pending").update(doi="")
