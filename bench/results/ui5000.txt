@@ -1,0 +1,2 @@
+{"count":"5000","cycle":"fresh","metadata":954.2460000000001,"ready":13071.843,"open":4163.517749999999,"heap":1860549492,"nodes":820942,"errors":[]}
+Reload failed with locator.waitFor: Target crashed waiting for basin_00.

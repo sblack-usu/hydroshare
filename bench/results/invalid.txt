@@ -1,0 +1,2 @@
+{"mode": "native", "rid": "81cdf8ac3d1a4ac2b2ea3c54c89ab282", "start": 0, "end": 2, "put_s": 0.12647912499960512, "extracted_s": 0.22838058399793226, "total_s": 0.27976870899874484, "peak_queue": [1, 0], "held": 0, "merges": 2, "task_s": 0.031209625005431008}
+{"valid": 2, "flagged": 1, "celery_failures": 0}

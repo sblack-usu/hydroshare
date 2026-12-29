@@ -1,0 +1,27 @@
+services:
+  api:
+    image: ${LAB_API_IMAGE:?set LAB_API_IMAGE}
+    cpus: 1
+    mem_limit: 800m
+  auth:
+    image: ${LAB_API_IMAGE}
+    cpus: 0.5
+  initialize:
+    image: ${LAB_API_IMAGE}
+  worker:
+    cpus: 1.5
+    mem_limit: 1450m
+    environment:
+      TIFF_LAB: isolated
+    volumes:
+      - ./bench:/repo/bench:ro
+    command: celery -A bench.observe:app worker -Q extract,s3_events --pool=solo --concurrency=1 --loglevel=WARNING
+  minio:
+    cpus: 1
+    mem_limit: 750m
+  proxy:
+    cpus: 0.75
+    mem_limit: 550m
+  atlas:
+    cpus: 1
+    mem_limit: 1700m

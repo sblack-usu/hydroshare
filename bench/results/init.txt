@@ -1,0 +1,2 @@
+{"mode": "native", "rid": "16e14c75d8104842ae039f42911ea3d8", "start": 0, "end": 20, "put_s": 0.5345234580017859, "extracted_s": 2.9374254169961205, "total_s": 3.1406270419975044, "peak_queue": [16, 0], "held": 0, "merges": 20, "task_s": 0.44500216897722567}
+{"mode": "held", "rid": "ea646549b57b45aeb511623abc5718d6", "start": 0, "end": 100, "put_s": 1.8108672509988537, "extracted_s": 1.861844334001944, "total_s": 1.861844958999427, "peak_queue": [0, 0], "held": 100, "merges": 0, "task_s": 0.9816465850526583}

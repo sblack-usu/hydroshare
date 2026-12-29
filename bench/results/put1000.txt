@@ -1,0 +1,5 @@
+{"progress": 250, "seconds": 3.0842692509977496, "peak": [0, 0]}
+{"progress": 500, "seconds": 8.438689962000353, "peak": [1, 0]}
+{"progress": 750, "seconds": 13.275145339997835, "peak": [1, 0]}
+{"progress": 1000, "seconds": 17.595604591995652, "peak": [1, 0]}
+{"mode": "held", "rid": "ea646549b57b45aeb511623abc5718d6", "start": 100, "end": 1000, "put_s": 17.595637967002403, "extracted_s": 17.646643424996, "total_s": 17.64664438299951, "peak_queue": [1, 0], "held": 900, "merges": 0, "task_s": 9.844155861879699}

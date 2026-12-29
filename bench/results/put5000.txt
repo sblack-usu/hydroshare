@@ -1,0 +1,13 @@
+{"progress": 2250, "seconds": 4.404017292996286, "peak": [0, 0]}
+{"progress": 2500, "seconds": 8.667835503998504, "peak": [1, 0]}
+{"progress": 2750, "seconds": 12.783845713995106, "peak": [1, 0]}
+{"progress": 3000, "seconds": 16.8155299239952, "peak": [1, 0]}
+{"progress": 3250, "seconds": 20.94917930099473, "peak": [1, 0]}
+{"progress": 3500, "seconds": 25.061030969998683, "peak": [1, 0]}
+{"progress": 3750, "seconds": 29.19934518000082, "peak": [1, 0]}
+{"progress": 4000, "seconds": 33.53049209899473, "peak": [1, 0]}
+{"progress": 4250, "seconds": 37.66700185099762, "peak": [1, 0]}
+{"progress": 4500, "seconds": 41.88557993599534, "peak": [1, 0]}
+{"progress": 4750, "seconds": 46.72788814600062, "peak": [1, 0]}
+{"progress": 5000, "seconds": 50.95120898199821, "peak": [1, 0]}
+{"mode": "held", "rid": "ea646549b57b45aeb511623abc5718d6", "start": 2000, "end": 5000, "put_s": 50.95122985699709, "extracted_s": 51.00420323199796, "total_s": 51.00420414900145, "peak_queue": [1, 0], "held": 3000, "merges": 0, "task_s": 26.80980467417976}
