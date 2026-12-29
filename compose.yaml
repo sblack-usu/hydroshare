@@ -7,16 +7,17 @@ x-common: &common
   PYTHONDONTWRITEBYTECODE: "1"
   PROFILE: ${PROFILE:-generic}
 x-app: &app
-  image: standalone-repository-api
+  image: ${COMPOSE_PROJECT_NAME}-api
   build: runtime
   environment:
     <<: *common
     SIGN_KEY: ${SIGN_KEY:?use start.sh}
   volumes:
     - ./runtime:/repo/runtime:ro
+    - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
     - ./hs_access_control:/repo/hs_access_control:ro
     - ./hs_s3_auth/api:/repo/hs_s3_auth/api:ro
-    - ./ui/dist:/vue:ro
+    - ./discovery-atlas/frontend/dist:/vue:ro
     - db:/db
 services:
   minio:
@@ -32,6 +33,7 @@ services:
     command: redis-server --appendonly yes
     volumes: [queue:/data]
   atlas:
+    hostname: ${ATLAS_HOSTNAME:-atlas}
     image: mongodb/mongodb-atlas-local:latest
     volumes: [atlas:/data/db, search:/data/mongot, config:/data/configdb]
   initialize:
@@ -40,15 +42,17 @@ services:
       <<: *common
       STORE_KEY: ${STORE_KEY}
       SIGN_KEY: ${SIGN_KEY}
-      ALICE: ${ALICE}
+      LOCAL_LOOPBACK_DEMO: '1'
       BOB: ${BOB}
     volumes:
       - ./runtime:/repo/runtime:ro
+      - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
       - ./hs_access_control:/repo/hs_access_control:ro
       - ./hs_discover/search_indexes:/repo/hs_discover/search_indexes:ro
       - db:/db
     command: python runtime/initialize.py
     depends_on:
+      redis: {condition: service_started}
       minio: {condition: service_started}
       atlas: {condition: service_healthy}
   auth:
@@ -65,7 +69,7 @@ services:
       AUTH_SERVICE_URL: http://auth:8001
       STORE_KEY: ${STORE_KEY}
     command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000
-    volumes: ["./runtime:/repo/runtime:ro","./hs_s3_proxy/api:/app/api:ro"]
+    volumes: ["./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro","./runtime:/repo/runtime:ro","./hs_s3_proxy/api:/app/api:ro"]
     ports: ["127.0.0.1:${REPO_S3_PORT:-19191}:9000"]
     depends_on: [auth]
   worker:
@@ -77,6 +81,7 @@ services:
       STORE_KEY: ${STORE_KEY}
     volumes:
       - ./runtime:/repo/runtime:ro
+      - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
       - ./hs_extract:/repo/hs_extract:ro
       - ./hs_event_s3:/repo/hs_event_s3:ro
       - ./hs_cloudnative_schemas:/repo/hs_cloudnative_schemas:ro

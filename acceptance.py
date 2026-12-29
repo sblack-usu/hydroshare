@@ -12,10 +12,11 @@ from uuid import uuid4
 env = dict(
     line.split("=", 1) for line in Path(".env").read_text().splitlines() if "=" in line
 )
+env["ASDF"] = "asdf"
 host = "http://127.0.0.1:" + os.getenv("REPO_PORT", "19190")
 
 
-def call(path, method="GET", data=None, user="alice", status=200, **headers):
+def call(path, method="GET", data=None, user="asdf", status=200, **headers):
     if user:
         token = base64.b64encode(f"{user}:{env[user.upper()]}".encode()).decode()
         headers["Authorization"] = "Basic " + token

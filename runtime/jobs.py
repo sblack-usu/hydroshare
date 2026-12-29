@@ -1,5 +1,6 @@
 from hs_extract.hsextract.utils.s3 import _build_media_object
 import hashlib
+from datetime import datetime, timezone
 from uuid import UUID
 import json
 import re
@@ -109,7 +110,18 @@ def sync(rid):
     if "GeoTIFF" not in ENABLED:
         for part in parts:
             part.pop("subjectOf", None)
+    previous = catalog.find_one({"_id": rid}, {"dateCreated": 1, "datePublished": 1})
+    now = datetime.now(timezone.utc).isoformat()
+    if isinstance(authored.get("creator"), str):
+        authored["creator"] = [{"name": authored["creator"], "@type": "Person"}]
     doc = {
+        "dateCreated": (previous or {}).get("dateCreated", now),
+        "dateModified": now,
+        **(
+            {"datePublished": (previous or {}).get("datePublished") or now}
+            if state["published"]
+            else {}
+        ),
         "@context": "https://schema.org",
         "@type": "Dataset",
         "@id": UUID(hex=rid).urn,
@@ -119,8 +131,26 @@ def sync(rid):
         "creativeWorkStatus": "Published" if state["published"] else "Private",
     }
     put(rid + "/.hsjsonld/dataset_metadata.json", doc)
+    raster = any("subjectOf" in p for p in parts)
+    people = [
+        p["name"]
+        for p in doc.get("creator", []) + doc.get("contributor", [])
+        if p.get("name")
+    ]
+    funders = [
+        f.get("funder", {}).get("name") or f.get("name") for f in doc.get("funding", [])
+    ]
+    types = (["file"] if parts else []) + (["GeoTIFF"] if raster else [])
     catalog.replace_one(
         {"_id": rid},
-        {**authored, "raster": any("subjectOf" in p for p in parts)},
+        {
+            **doc,
+            "raster": raster,
+            "people": people,
+            "funders": funders,
+            "content_types": types,
+            "firstAuthor": next(iter(people), ""),
+            "files": [p["name"] for p in parts],
+        },
         upsert=True,
     )

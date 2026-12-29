@@ -1,4 +1,4 @@
-from db import User, PC
+from db import User, PC, Resource
 from django.contrib.auth.models import Group
 from hs_access_control.models import GroupAccess, UserGroupPrivilege
 from django.core.management import call_command
@@ -41,16 +41,26 @@ if not list(db.discovery.list_search_indexes("fuzzy_search")):
 
 
 call_command("migrate", run_syncdb=True, interactive=False)
-for name in ("alice", "bob", "visitor"):
+if os.environ.get("LOCAL_LOOPBACK_DEMO") != "1" or os.getenv("K_SERVICE"):
+    raise RuntimeError("Demo bootstrap requires local loopback Compose")
+if not User.objects.filter(username="asdf").exists():
+    old = User.objects.filter(username="alice", pk=1).first()
+    if old:
+        old.username = "asdf"
+        old.set_password("asdf")
+        old.save()
+for name in ("asdf", "bob", "visitor"):
     user, created = User.objects.get_or_create(username=name)
     if created:
-        user.set_password(os.getenv(name.upper()) if name != "visitor" else None)
+        user.set_password(
+            "asdf" if name == "asdf" else os.environ["BOB"] if name == "bob" else None
+        )
         user.save()
 
 # Seed memberships once. Restarts must not undo an ACL administrator's changes.
 for group_name, members in (
-    ("researchers", ("alice", "bob")),
-    ("alice-team", ("alice",)),
+    ("researchers", ("asdf", "bob")),
+    ("alice-team", ("asdf",)),
     ("bob-team", ("bob",)),
 ):
     group, created = Group.objects.get_or_create(name=group_name)
@@ -64,3 +74,13 @@ for group_name, members in (
                 grantor=grantor,
                 privilege=PC.OWNER if name == members[0] else PC.VIEW,
             )
+
+# Reproject only pre-Discover local records after upgrading a demo volume.
+from celery import Celery  # noqa: E402
+
+queue = Celery(broker=os.environ["CELERY_BROKER_URL"])
+for rid in db.discovery.distinct("_id", {"content_types": {"$exists": False}}):
+    if Resource.objects.filter(pk=rid).exists():
+        queue.send_task(
+            "hs_event_s3.tasks.sync_discovery_collection", args=[rid], queue="s3_events"
+        )

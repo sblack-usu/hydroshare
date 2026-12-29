@@ -4,19 +4,21 @@ This branch tests a fresh, local repository with two selectable profiles. Start 
 
 ## Start locally
 
-Install Docker Compose v2, Node with npm, OpenSSL and curl. From this checkout run one of these commands. The default is generic. Changing profiles restarts services and selects separate persistent volumes, so each profile has its own resources.
+Install Docker Compose v2, Node 24.3+ (24.x) with npm, OpenSSL and curl. From this checkout run one of these commands. The default is generic. Changing profiles restarts services and selects separate persistent volumes, so each profile has its own resources.
 
 ```sh
 ./start.sh
 PROFILE=scientific ./start.sh
 ```
 
-Use [the repository](http://127.0.0.1:19190/), [OpenAPI](http://127.0.0.1:19190/docs) and [the JSON contract](http://127.0.0.1:19190/openapi.json). Only the API and signed S3 proxy (port 19191) bind to loopback. The script creates ignored .env credentials once. Sign in as alice using ALICE or as bob using BOB. Keep .env with these volumes. Use separate browser contexts for HTTP Basic identities. Use synthetic data only.
+Use [the repository](http://127.0.0.1:19190/), [OpenAPI](http://127.0.0.1:19190/docs) and [the JSON contract](http://127.0.0.1:19190/openapi.json). Only the API and signed S3 proxy (port 19191) bind to loopback. The script creates ignored .env credentials once. Use **asdf / asdf** for this loopback demo or sign in as bob using BOB from .env. Never expose the demo or use its credentials in cloud deployments. Initialization preserves the asdf account and existing memberships. If only the original ID 1 alice account exists it is renamed in place. Keep .env with these volumes. Use separate browser contexts for HTTP Basic identities. Use synthetic data only.
 
 1. Sign in and create a dataset. Edit its description and keywords, save and upload test.tif.
 2. Refresh after processing. Check the canonical document, file link, download and Discover. Scientific shows GeoTIFF dimensions and a filter. Generic shows ordinary file facts.
 3. Grant bob view, change to edit, then choose none. Select group and share with researchers to exercise membership grants. Confirm access changes in Bob's window. Refresh any loaded page to recheck.
 4. In default mock mode, publish to freeze writes and allow anonymous reads. The mock identifier never resolves or contacts a DOI service.
+
+Atlas Local ties its replica set to the container hostname. Fresh installs use the stable hostname atlas. Before refreshing a pre-change volume, record the old hostname with `docker compose exec -T atlas hostname` from the original project and set ATLAS_HOSTNAME to that value in its local .env. Keep separate settings for each existing volume.
 
 Use `docker compose logs --tail 40 api auth proxy worker` for diagnosis. Stop with `docker compose stop`. Use the same PROFILE setting for Compose commands. Compose may warn about preserved volumes for other profiles. Rebuild changed images with `./start.sh --build`. The local run used an existing MinIO image via MINIO_IMAGE=local-pilot-minio:2025-02 in .env. The default public image pull was not tested.
 
@@ -30,7 +32,7 @@ python3 group_test.py
 docker compose exec -T api python runtime/test_doi.py
 docker compose exec -T api python runtime/test_publication.py
 uv run --with boto3 scoped_test.py
-HEADLESS_CHROME=/path/to/chromium node ui/browser.mjs
+sample=$(python3 discover_test.py) && HEADLESS_CHROME=/path/to/chromium node ui/browser.mjs $(printf '%s' "$sample" | head -1)
 PYTHONPATH=hs_s3_proxy uv run --python 3.11 --with-requirements hs_s3_proxy/requirements.txt --with pytest --with pytest-asyncio --with email-validator python -m pytest -q hs_s3_proxy/tests hs_cloudnative_schemas/tests
 ```
 

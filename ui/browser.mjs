@@ -1,64 +1,78 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-const password = readFileSync(".env", "utf8").match(/^ALICE=(.+)$/m)[1];
-const browser = await chromium.launch({
-  executablePath: process.env.HEADLESS_CHROME,
-});
-try {
-  const page = await browser.newPage({
-    httpCredentials: { username: "alice", password },
-  });
-  page.setDefaultTimeout(8000);
-  page.on("pageerror", (e) => console.error(e.message));
-  const click = (name) =>
-    page.getByRole("button", { name, exact: true }).click();
-  const title = "Browser" + Date.now();
-  await page.goto(`http://127.0.0.1:${process.env.REPO_PORT || 19190}/`);
-  assert.equal(
-    (
-      await (
-        await page.request.get(new URL("/api/config", page.url()).href)
-      ).json()
-    ).doiMode,
-    "mock",
-  );
-  await click("Sign in");
-  await page.getByLabel("New dataset title").fill(title);
-  await click("Create");
-  await page.getByLabel("Description").fill("Browser test");
-  await page.getByLabel("Creator").fill("Browser Author");
-  await click("Save Changes");
-  await page.getByText(/Saved\./).waitFor();
-  await page.locator("input[type=file]").setInputFiles("test.tif");
-  await page.getByText(/Uploaded\./).waitFor();
-  await page.waitForTimeout(1000);
-  await click("Refresh");
-  await page.getByText("test.tif", { exact: true }).waitFor();
-  await click("File URL");
-  await page.getByText("Get file URL").waitFor();
-  await click("Close");
-  await click("Apply");
-  await page.getByText("Access updated.").waitFor();
-  await page.getByRole("combobox", { name: "Share with" }).press("Enter");
-  await page.getByRole("option", { name: "group", exact: true }).click();
-  await page.getByLabel("Group name or ID").fill("researchers");
-  await click("Apply");
-  await page.getByText(/Group [0-9]+ · View/).waitFor();
-  page.on("dialog", (dialog) => dialog.accept());
-  await click("Publish with mock DOI");
-  await page
-    .getByText(/Published · mock:/)
-    .first()
-    .waitFor();
-  await click("← Discover");
-  await page.getByLabel("Search datasets").fill(title);
-  await click("Search");
-  await page.getByText(title, { exact: true }).waitFor();
-  assert(await page.getByText(title, { exact: true }).isVisible());
-  console.log(
-    "PASS browser create, edit, file upload, link dialog, sharing, publish and Discover",
-  );
-} finally {
-  await browser.close();
-}
+const base='http://127.0.0.1:'+(process.env.REPO_PORT||19190)
+const browser=await chromium.launch({executablePath:process.env.HEADLESS_CHROME})
+const p=await browser.newPage({httpCredentials:{username:"asdf",password:"asdf",send:"always"},viewport:{width:1350,height:940}})
+const errors=[]
+p.on("pageerror",e=>{console.log(e.message);errors.push(e.message)})
+p.on("response",r=>{if(r.status()>=400)console.log(r.status(),r.url())})
+p.setDefaultTimeout(7000)
+const button=name=>p.getByRole('button',{name,exact:true}).first().click()
+const shot=async name=>p.screenshot({path:'/tmp/hsds'+name+'.png'})
+try{
+ await p.goto(base+'/signin')
+ await p.goto(base+'/')
+ const config=await (await p.request.get(base+'/api/config')).json()
+ assert.equal(config.doiMode,'mock')
+ const science=config.profile==='scientific'
+ const [rid,token]=process.argv.slice(2)
+ const hit=p.getByRole('link',{name:new RegExp(token)})
+ await hit.first().waitFor()
+ await p.getByText('Content type',{exact:true}).click()
+ await p.getByText(/^File \(/).first().waitFor()
+ assert.equal(await p.getByText(/^GeoTIFF \(/).count(),science?1:0)
+ const filtered=p.waitForResponse(r=>r.url().includes("discovery-atlas/search?")&&r.url().includes("contentType="))
+ await p.getByText(science?/^GeoTIFF \(/:/^File \(/).first().click()
+ await filtered
+ await p.waitForURL(/ct=/)
+ await p.waitForLoadState("networkidle")
+ await hit.first().waitFor()
+ await p.getByLabel("Subject keywords").first().fill(token)
+ await p.getByLabel("Subject keywords").first().press('Enter')
+ await p.waitForURL(new RegExp(token))
+ await hit.first().waitFor()
+ await p.getByText("1 resource you can access",{exact:true}).waitFor()
+ await p.waitForLoadState("networkidle")
+ assert.equal(new URL(p.url()).searchParams.get("ct"),science?"GeoTIFF":"file")
+ await shot("filters")
+ await p.goto(base+'/resource-v2/'+rid)
+ await p.getByText("Ada Rivera",{exact:true}).first().waitFor()
+ await p.locator('.leaflet-container').first().waitFor()
+ await p.locator('.file-detail summary').first().click()
+ assert.equal(await p.getByText("Raster bands").count(),science?1:0)
+ await shot("files")
+ await button("Get file URL")
+ await p.getByRole("dialog").getByText("Close").click()
+ await button("Edit metadata")
+ await p.waitForTimeout(700)
+ await shot("edit")
+ const change="Edited "+Date.now()
+ await p.locator('[id="#/properties/description-input"]').first().fill(change)
+ await button("Save")
+ await p.getByText(change,{exact:true}).first().waitFor()
+ const record=await (await p.request.get(base+"/api/resources/"+rid+"/metadata")).json()
+ assert.equal(record.creator[0].name,"Ada Rivera")
+ assert.equal(record.funding[0].funder.name,"Mountain Institute")
+ assert.equal(record.additionalProperty[0].value,"Upper reach")
+ assert.equal(record.relation[0].name,"Related field notes")
+ const filename="note"+Date.now()+".txt"
+ await p.locator('input[type=file]').first().setInputFiles({name:filename,mimeType:"text/plain",buffer:Buffer.from("local demo")})
+ await p.getByText(filename,{exact:true}).first().waitFor()
+ assert.equal(await (await p.request.get(base+"/api/resources/"+rid+"/files/"+filename)).text(),"local demo")
+ await button("Manage access")
+ await button("Apply")
+ await p.getByText("Access updated.",{exact:true}).first().waitFor()
+ await p.keyboard.press("Escape")
+ await p.setViewportSize({width:390,height:844})
+ await p.waitForTimeout(500)
+ await shot("mobile")
+ await p.setViewportSize({width:1350,height:940})
+ await button("Create resource")
+ const title="Browser sample "+Date.now()
+ await p.getByLabel("Resource title").fill(title)
+ await button("Create")
+ await p.getByText(title,{exact:true}).first().waitFor()
+ await button("Edit metadata")
+ assert.deepEqual(errors,[])
+ console.log("PASS",config.profile,"browser filters, coverage, extraction, metadata, upload and sharing")
+}finally{await shot("last");await browser.close()}

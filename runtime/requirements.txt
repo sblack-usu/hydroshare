@@ -5,3 +5,4 @@ boto3==1.38.46
 pymongo==4.13.2
 celery[redis]>=5.3,<6
 httpx
+fastjsonschema==2.21.1

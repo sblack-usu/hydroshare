@@ -1,3 +1,4 @@
+import fastjsonschema
 import json
 import doi
 import re
@@ -23,7 +24,6 @@ from settings import (
     PROFILE,
     RID,
     schema,
-    Metadata,
     ENABLED,
     AUTHORED,
     CANONICAL,
@@ -136,14 +136,38 @@ def config():
     }
 
 
+@app.get("/api/session")
+def session(user=Depends(current)):
+    return {"signedIn": user.username != "visitor"}
+
+
 @app.get("/signin")
 def me(user=Depends(member)):
     return {"username": user.username, "id": user.pk}
 
 
+validate = fastjsonschema.compile(schema, use_default=False)
+
+
+def encode_metadata(metadata):
+    if isinstance(metadata.get("creator"), str):
+        metadata["creator"] = [{"@type": "Person", "name": metadata["creator"]}]
+    try:
+        validate(metadata)
+        return json.dumps(metadata, allow_nan=False).encode()
+    except (ValueError, fastjsonschema.JsonSchemaException):
+        raise HTTPException(422, "Invalid authored metadata") from None
+
+
+@app.get("/api/schema")
+def edit_schema():
+    return schema
+
+
 @app.post("/api/resources", status_code=202)
-def create(metadata: Metadata, user=Depends(member)):
+def create(metadata: dict, user=Depends(member)):
     """Allocate a private UUID and submit the first authored object. Indexing is asynchronous."""
+    encode_metadata(metadata)
     with transaction.atomic():
         resource = Resource.objects.create(short_id=uuid4().hex)
         Grant.objects.create(
@@ -154,7 +178,7 @@ def create(metadata: Metadata, user=Depends(member)):
             user,
             resource.pk,
             AUTHORED,
-            metadata.model_dump_json(exclude_unset=True).encode(),
+            encode_metadata(metadata),
         )
     except HTTPException as e:
         if e.status_code in (400, 403, 413, 422):
@@ -192,7 +216,7 @@ def canonical(pk: str, user=Depends(current)):
     return storage(user, pk, CANONICAL)
 
 
-@app.get("/api/resources/{pk}/authored", response_model=Metadata, responses={200: ETAG})
+@app.get("/api/resources/{pk}/authored", responses={200: ETAG})
 def authored(pk: str, user=Depends(current)):
     """Read editable fields and the quoted ETag required by PUT."""
     return storage(user, pk, AUTHORED)
@@ -209,7 +233,7 @@ def authored(pk: str, user=Depends(current)):
 )
 def edit(
     pk: str,
-    metadata: Metadata,
+    metadata: dict,
     if_match: str = Header(pattern='^"[0-9a-f]{32}"$'),
     user=Depends(member),
 ):
@@ -218,7 +242,7 @@ def edit(
         user,
         pk,
         AUTHORED,
-        metadata.model_dump_json(exclude_unset=True).encode(),
+        encode_metadata(metadata),
         if_match,
     )
 
@@ -534,4 +558,34 @@ def discover(q: str = "", geotiff: bool = False, user=Depends(current)):
     return hits
 
 
+from discovery import routes  # noqa: E402
+
+routes(app, catalog, current)
+from fastapi.openapi.utils import get_openapi  # noqa: E402
+
+
+def contract():
+    if app.openapi_schema:
+        return app.openapi_schema
+    spec = get_openapi(title=app.title, version=app.version, routes=app.routes)
+    edit = json.loads(
+        json.dumps(schema).replace("#/definitions/", "#/components/schemas/")
+    )
+    components = spec["components"]["schemas"]
+    components.update(edit.pop("definitions"))
+    components["AuthoredMetadata"] = edit
+    content = {
+        "application/json": {
+            "schema": {"$ref": "#/components/schemas/AuthoredMetadata"}
+        }
+    }
+    path = spec["paths"]["/api/resources/{pk}/authored"]
+    path["get"]["responses"]["200"]["content"] = content
+    for op in [path["put"], spec["paths"]["/api/resources"]["post"]]:
+        op["requestBody"]["content"] = content
+    app.openapi_schema = spec
+    return spec
+
+
+app.openapi = contract
 app.mount("/", StaticFiles(directory="/vue", html=True))

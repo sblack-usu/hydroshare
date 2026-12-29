@@ -1,5 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Annotated
+from pathlib import Path
 import json
 import os
 
@@ -12,17 +11,15 @@ if PROFILE not in ("generic", "scientific"):
     raise ValueError("Unknown profile")
 
 
-class Metadata(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(pattern=r"\S", max_length=300)
-    creator: str = Field(default="", max_length=300, pattern=r"\S")
-    description: str = Field(default="", max_length=8000)
-    keywords: list[Annotated[str, Field(max_length=128)]] = Field(
-        default_factory=list, max_length=50
-    )
+schema = json.loads(Path("/schemas/resource_edit_schema.json").read_text())
+fields = {k: v for k, v in schema["properties"].items() if not v.get("readOnly")}
+schema.update(properties=fields, required=["name"], additionalProperties=False)
+fields["name"].update(minLength=1, maxLength=300, pattern=r"\S")
+fields["description"].update(maxLength=8000)
+fields["keywords"].update(maxItems=50)
 
-
-schema = Metadata.model_json_schema()
+fields["keywords"].pop("minItems", None)
+fields["keywords"]["items"]["maxLength"] = 128
 CATALOG = {"file": {"extensions": []}, "GeoTIFF": {"extensions": [".tif", ".tiff"]}}
 PROFILES = {"generic": ["file"], "scientific": ["file", "GeoTIFF"]}
 ENABLED = {name: CATALOG[name] for name in PROFILES[PROFILE]}

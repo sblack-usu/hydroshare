@@ -44,6 +44,8 @@ def prepare(pk, doc, *, mode, settings, year):
             )
     else:
         raise ValueError("Unsupported DOI mode")
+    if isinstance(creator, list):
+        creator = creator[0]["name"]
     suffix = "hs." + pk + "-test"
     attrs = {
         "doi": prefix + "/" + suffix,

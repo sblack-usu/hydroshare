@@ -19,7 +19,7 @@ class Publication(unittest.TestCase):
         self.client = TestClient(web.app)
         self.addCleanup(self.client.close)
         self.addCleanup(web.app.dependency_overrides.clear)
-        self.login("alice")
+        self.login("asdf")
         result = self.client.post("/api/resources", json={"name": "Publication test"})
         self.assertEqual(result.status_code, 202)
         self.pk = result.json()["id"]
@@ -41,7 +41,7 @@ class Publication(unittest.TestCase):
             self.login("bob")
             self.assertEqual(self.client.post(self.path + "/publish").status_code, 403)
             send.assert_not_called()
-            self.login("alice")
+            self.login("asdf")
             self.assertEqual(self.client.post(self.path + "/publish").status_code, 502)
             self.assertEqual(self.client.post(self.path + "/publish").status_code, 409)
             send.assert_called_once()
@@ -64,8 +64,8 @@ class Publication(unittest.TestCase):
         group = Group.objects.create(name="probe-" + self.pk)
         self.addCleanup(group.delete)
         state = GroupAccess.objects.create(group=group)
-        owner = web.User.objects.get(username="alice")
-        for name in ("alice", "bob"):
+        owner = web.User.objects.get(username="asdf")
+        for name in ("asdf", "bob"):
             UserGroupPrivilege.objects.create(
                 group=group, user=web.User.objects.get(username=name), grantor=owner
             )

@@ -1,0 +1,66 @@
+// :root {
+
+// }
+@use "@fortawesome/fontawesome-free/css/all.min.css";
+@use "@cznethub/cznet-vue-core/styles";
+@use "leaflet/dist/leaflet.css";
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-size: 14px;
+  font-size: 1.4rem;
+}
+
+@media (min-width: 768px) {
+  #main-container {
+    width: 750px;
+  }
+}
+
+@media (min-width: 992px) {
+  #main-container {
+    width: 970px;
+  }
+}
+
+@media (min-width: 1200px) {
+  #main-container {
+    width: 1170px;
+  }
+}
+
+@media (min-width: 1440px) {
+  #main-container {
+    width: 1440px;
+    max-width: 1440px;
+  }
+}
+
+p {
+  max-width: 70rem;
+}
+
+// Single-column layouts use the full width up to the 2-column breakpoint (lg).
+@media (min-width: 768px) and (max-width: 1279px) {
+  #main-container.main-container--fluid-md {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 1600px) {
+  html.pilot #main-container {
+    width: 1600px;
+    max-width: 1600px;
+  }
+}
+
+@media (min-width: 1920px) {
+  html.pilot #main-container {
+    width: 1800px;
+    max-width: 1800px;
+  }
+}

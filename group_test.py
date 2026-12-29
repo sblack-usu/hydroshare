@@ -22,7 +22,7 @@ def run():
     def level(expected):
         assert call(perm, user="bob")[0] == {"permission": expected}
 
-    def share(level, group="researchers", status=204, user="alice"):
+    def share(level, group="researchers", status=204, user="asdf"):
         call(
             base + "share/" + level + "/group/" + group + "/",
             "POST",
@@ -30,7 +30,7 @@ def run():
             status=status,
         )
 
-    def grant(subject, value, status=202, user="alice"):
+    def grant(subject, value, status=202, user="asdf"):
         call(acl, "PUT", {**subject, "privilege": value}, user=user, status=status)
 
     level("none")
@@ -80,7 +80,7 @@ def run():
             == "mock:10.0000/" + rid
         )
     level("view")
-    for user in ("alice", "bob"):
+    for user in ("asdf", "bob"):
         call(file + "2", "PUT", b"data", user, 403)
     assert call(file, user=None)[0] == b"data"
     print(
