@@ -20,7 +20,7 @@ async function open(username, password) {
   p.on("response", (r) => {
     if (r.status() >= 500) console.log(r.status(), r.url());
   });
-  await p.goto(base + "/signin");
+  await p.goto(base + "/api/session?require=true");
   return p;
 }
 const a = await open("asdf", "asdf"),
@@ -66,7 +66,7 @@ try {
   assert.equal(res.status(), 202);
   const { id } = await res.json();
   const link = base + "/resource-v2/" + id;
-  const sharing = base + "/api/resources/" + id + "/sharing";
+  const sharing = base + "/api/resources/" + id + "/access/?include_targets=true";
   assert.equal((await b.request.get(sharing)).status(), 403);
   await b.goto(link);
   await b.getByText(/does not exist or your account/).waitFor();
@@ -97,7 +97,7 @@ try {
   assert.equal(
     (
       await b.request.post(
-        base + "/hsapi/resource/" + id + "/share/owner/user/bob/",
+        base + "/api/resources/" + id + "/share/owner/user/bob/",
       )
     ).status(),
     403,

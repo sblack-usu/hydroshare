@@ -52,10 +52,12 @@ def until(fn):
 def verify_contract(call):
     spec, _ = call("/openapi.json")
     paths = spec["paths"]
+    assert all(p.startswith("/api/") for p in paths)
     expected = {
-        "/hsapi/resource/{pk}/access/": ["get", "put", "delete"],
-        "/hsapi/resource/{pk}/share/{privilege}/user/{user_id}/": ["post"],
-        "/hsapi2/resource/{pk}/permission/json/": ["get"],
+        "/api/my-resources": ["get"],
+        "/api/resources/{pk}/access/": ["get", "put", "delete"],
+        "/api/resources/{pk}/share/{privilege}/user/{user_id}/": ["post"],
+        "/api/resources/{pk}/permission": ["get"],
         "/api/resources/{pk}/metadata": ["get"],
         "/api/resources/{pk}/authored": ["get", "put"],
     }
@@ -79,11 +81,11 @@ def run():
     rid = call("/api/resources", "POST", {"name": name}, status=202)[0]["id"]
     print(config["profile"], rid, flush=True)
     root = "/api/resources/" + rid
-    access = "/hsapi/resource/" + rid + "/access/"
+    access = "/api/resources/" + rid + "/access/"
     authored = root + "/authored"
     doc = root + "/metadata"
     key = root + "/files/sample.tif"
-    search = "/api/discover?q=" + name
+    search = "/api/discover/search?term=" + name
     call(authored, user="bob", status=403)
     call(authored, user=None, status=403)
     etag = call(authored)[1]
@@ -98,25 +100,23 @@ def run():
     assert len(call(access, user="bob")[0]["users"]) == 1
     assert call(authored, user="bob")[0] == updated
     call(authored, "PUT", updated, "bob", 403, **{"If-Match": call(authored)[1]})
-    call("/hsapi/resource/" + rid + "/share/edit/user/bob/", "POST", status=204)
+    call("/api/resources/" + rid + "/share/edit/user/bob/", "POST", status=204)
     assert (
-        call("/hsapi2/resource/" + rid + "/permission/json/", user="bob")[0][
-            "permission"
-        ]
+        call("/api/resources/" + rid + "/permission", user="bob")[0]["permission"]
         == "edit"
     )
     data = Path("test.tif").read_bytes()
     call(key, "PUT", data, "bob", 202)
     call(key, "PUT", data, "bob", 412)
     assert call(key, user="bob")[0] == data
-    until(lambda: any(x["id"] == rid for x in call(search, user="bob")[0]))
+    until(lambda: any(x["_id"] == rid for x in call(search, user="bob")[0]))
     until(lambda: call(doc)[0]["hasPart"])
     part = call(doc)[0]["hasPart"][0]
     assert ("subjectOf" in part) == scientific, part
     if scientific:
-        until(lambda: call(search + "&geotiff=true")[0])
+        until(lambda: call(search + "&contentType=GeoTIFF")[0])
     else:
-        call(search + "&geotiff=true", status=400)
+        call(search + "&contentType=GeoTIFF", status=400)
     call(access + "?user_id=bob", "DELETE", status=202)
     assert not call(search, user="bob")[0]
     for path in (key, authored, doc):
@@ -126,7 +126,12 @@ def run():
     assert doi.startswith("mock:")
     until(lambda: call(doc, user=None)[0]["identifier"] == doi)
     assert call(key, user=None)[0] == data
-    assert call(search, user=None)[0][0]["published"]
+    until(
+        lambda: (
+            call(search, user=None)[0][0]["document"][0]["creativeWorkStatus"]["name"]
+            == "Published"
+        )
+    )
     call(key + "2", "PUT", data, status=403)
     call(authored, "PUT", updated, status=403, **{"If-Match": call(authored)[1]})
     print(

@@ -221,6 +221,15 @@ async def proxy_s3_request(request: Request, full_path: str):
     logger.info(f"Access granted for user {username} to {action} on {authz_bucket}/{authz_prefix}")
 
     try:
+        # Local MinIO can ignore If-Match on DELETE. Check only after authorization,
+        # while the standalone gateway serializes mutations in this process.
+        if method == "DELETE" and "if-match" in headers:
+            current = await s3_proxy.proxy_request(method="HEAD", path=path, headers={}, query_params={})
+            if current.status_code == 200 and current.headers.get("etag") != headers["if-match"]:
+                return Response(content=b"<Error><Code>PreconditionFailed</Code></Error>",
+                                status_code=412, media_type="application/xml")
+            if current.status_code != 200:
+                return Response(status_code=current.status_code if current.status_code >= 400 else 502)
         response = await s3_proxy.proxy_request(
             method=method, path=path, headers=headers,
             query_params=query_params, body=body if body else None,

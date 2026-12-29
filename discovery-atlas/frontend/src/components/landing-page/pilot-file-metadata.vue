@@ -1,7 +1,7 @@
 <template>
   <section v-if="files.length" class="file-facts" aria-labelledby="file-facts-title">
     <h3 id="file-facts-title" class="text-subtitle-1 font-weight-bold">Extracted metadata</h3>
-    <details v-for="file in files" :key="file.name" class="file-detail">
+    <details v-for="file in files" :key="file.name" :id="'facts-'+file.name" class="file-detail">
       <summary>
         <strong>{{ file.name }}</strong>
         <span>{{ file.description || file.encodingFormat || "File details" }}</span>
@@ -58,7 +58,7 @@ defineEmits(["merged"]);
 const dialog = ref(false);
 const url = ref("");
 function showUrl(name: string) {
-  url.value = location.origin + props.api + "/files/" + encodeURIComponent(name);
+  url.value = location.origin + props.api + "/files/" + name.split("/").map(encodeURIComponent).join("/");
   dialog.value = true;
 }
 const files = computed(() => props.parts.filter(part => part?.["@type"] === "MediaObject"));

@@ -1,6 +1,7 @@
 """Deployment-specific policy around the existing proxy's ASGI application."""
 
-from file_schema import is_sidecar, is_detail, RasterEdits
+from file_schema import valid_path, is_sidecar, is_detail, RasterEdits
+import asyncio
 import hashlib
 import re
 from fastapi import Response
@@ -14,6 +15,8 @@ configure()
 from api.main import app  # noqa: E402 - proxy consumes S3_ZONE_CONFIG on import
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
+# One Uvicorn process in Compose. Serialize file mutations through the backend HEAD/delete pair.
+file_writes = asyncio.Lock()
 validate = fastjsonschema.compile(schema, use_default=False)
 
 
@@ -37,14 +40,22 @@ async def restrict(request, call_next):
     metadata = bool(re.fullmatch(rf"/{META}/{RID}/.+", path))
     file_edit = metadata and is_sidecar(key)
     authored = authored or file_edit
-    data = re.fullmatch(rf"/{DATA}/{RID}/data/contents/[\w-][\w. -]*", path)
+    data = bool(re.fullmatch(rf"/{DATA}/{RID}/data/contents/.+", path)) and valid_path(
+        key.removeprefix("data/contents/")
+    )
+    if request.method == "DELETE" and (
+        not data
+        or len(headers.getlist("if-match")) != 1
+        or not re.fullmatch('"[0-9a-f]{32}"', headers.get("if-match", ""))
+    ):
+        return error(412, "PreconditionFailed")
     canonical = request.method == "GET" and re.fullmatch(
         rf"/{META}/{RID}/{re.escape(CANONICAL)}", path
     )
     canonical = canonical or (metadata and request.method == "GET" and is_detail(key))
     if (
         not (authored or data or canonical)
-        or request.method not in {"GET", "HEAD", "PUT"}
+        or request.method not in {"GET", "HEAD", "PUT", "DELETE"}
         or request.query_params
     ):
         return error(403, "AccessDenied")
@@ -79,4 +90,11 @@ async def restrict(request, call_next):
                     validate(value)
             except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
                 return error(400, "InvalidArgument")
+    if data and request.method in {"PUT", "DELETE"}:
+        if request.method == "DELETE":
+            signed = re.search(r"SignedHeaders=([^, ]+)", headers["authorization"])
+            if not signed or "if-match" not in signed.group(1).split(";"):
+                return error(403, "AccessDenied")
+        async with file_writes:
+            return await call_next(request)
     return await call_next(request)

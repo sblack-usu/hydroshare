@@ -1,3 +1,5 @@
+from typing import Literal
+
 """Atlas-backed endpoints for the HydroShare Discover SPA."""
 
 import re
@@ -7,7 +9,7 @@ from fastapi.responses import FileResponse
 from db import Resource
 from settings import ENABLED
 
-BASE = "/hsapi/discovery-atlas/"
+BASE = "/api/discover/"
 FIELDS = {
     "keyword": "keywords",
     "creatorName": "people",
@@ -77,7 +79,7 @@ def routes(app, catalog, current):
 
     @app.get(BASE + "{operation}")
     def search(
-        operation: str,
+        operation: Literal["search", "facets", "typeahead"],
         request: Request,
         user=Depends(current),
         term: str = Query("", max_length=256),
@@ -88,14 +90,12 @@ def routes(app, catalog, current):
         sortBy: str = "relevance",
         order: str = "desc",
     ):
-        if operation not in (
-            "search",
-            "facets",
-            "typeahead",
-            "typeahead_creator",
-            "content-types",
-        ):
-            raise HTTPException(404)
+        """Search current grants, aggregate matching facets or request typeahead suggestions.
+
+        Filter by keyword, creatorName, fundingFunderName, fundingGrantName, associatedMediaName,
+        creativeWorkStatus or contentType. Year pairs use Start/End on dateCreated, published,
+        dateModified and dataCoverage. Repeated type/status parameters are alternatives.
+        """
         q = request.query_params
         scope = {"_id": {"$in": visible(user)}}
         pipeline = []
@@ -168,7 +168,7 @@ def routes(app, catalog, current):
                 {"highlights": [{"texts": [{"type": "hit", "value": r["_id"]}]}]}
                 for r in rows
             ]
-        if operation in ("facets", "content-types"):
+        if operation == "facets":
             facets = run(
                 [
                     {
@@ -190,8 +190,6 @@ def routes(app, catalog, current):
                     }
                 ]
             )[0]
-            if operation == "content-types":
-                return list(ENABLED)
             return facets
         offset = (
             int(paginationToken)

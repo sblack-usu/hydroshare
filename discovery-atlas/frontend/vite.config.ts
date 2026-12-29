@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { defineConfig, loadEnv } from "vite";
 import Vue from "@vitejs/plugin-vue";
 import generateSitemap from "vite-ssg-sitemap";
@@ -16,6 +17,7 @@ export default defineConfig(({ mode }) => {
     base: base,
     // envDir: "./",
     resolve: {
+      dedupe: ["vue", "vuetify"],
       alias: {
         "@/": `${path.resolve(__dirname, "src")}/`,
       },
@@ -31,6 +33,15 @@ export default defineConfig(({ mode }) => {
     },
 
     plugins: [
+      {
+        name: "local-swagger",
+        generateBundle() {
+          for (const fileName of ["swagger-ui-bundle.js", "swagger-ui.css", "LICENSE"]) {
+            this.emitFile({type:"asset",fileName: fileName==="LICENSE"?"swagger-license.txt":fileName,
+              source: readFileSync(path.resolve(__dirname,"node_modules/swagger-ui-dist",fileName))})
+          }
+        }
+      },
       VueMacros({
         plugins: {
           vue: Vue({

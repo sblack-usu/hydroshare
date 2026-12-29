@@ -121,7 +121,7 @@ const open = ref(false),
 let etag: string | null = null;
 const path = computed(
   () =>
-    props.api + "/files/" + encodeURIComponent(props.file.name) + "/authored",
+    props.api + "/file-metadata/" + props.file.name.split("/").map(encodeURIComponent).join("/"),
 );
 const config = {
   initCollapsed: false,
@@ -147,7 +147,7 @@ async function edit() {
   open.value = true;
   try {
     const [s, r] = await Promise.all([
-      fetch("/api/schema/geotiff"),
+      fetch("/api/config"),
       fetch(path.value),
     ]);
     if (
@@ -157,7 +157,7 @@ async function edit() {
       throw Error("Check access and reload.");
     etag = r.headers.get("etag");
     draft.value = r.ok ? await r.json() : {};
-    schema.value = await s.json();
+    schema.value = (await s.json()).fileSchemas.GeoTIFF;
   } catch (e) {
     error.value = e.message;
   }

@@ -64,7 +64,7 @@ def keywords(extracted, edits):
 
 def merge_file(raw, edits, trace):
     part = deepcopy(raw)
-    for field in ("name", "sha256", "contentSize", "encodingFormat"):
+    for field in ("name", "etag", "sha256", "contentSize", "encodingFormat"):
         if field in part:
             trace(field, ["system"], "protected")
     dataset = part.get("subjectOf")
@@ -249,8 +249,11 @@ class Generation:
 
     def promote(self, doc):
         previous_files = {p["name"] for p in (self.previous or {}).get("hasPart", [])}
-        if not previous_files.issubset({p["name"] for p in doc["hasPart"]}):
-            raise ValueError("Missing extraction input")
+        for name in previous_files - {p["name"] for p in doc["hasPart"]}:
+            if not self.fetch(
+                ".hsmetadata/deleted/" + scope(name) + ".json", optional=True
+            ):
+                raise ValueError("Missing extraction input")
         system = {
             k: v for k, v in doc.items() if k not in self.resource and k != "hasPart"
         }

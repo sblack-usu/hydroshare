@@ -50,7 +50,7 @@ class App extends Vue {
   busy=false;
   error="";
   async login(){
-    if((await fetch("/signin")).ok) location.reload()
+    if((await fetch("/api/session?require=true")).ok) location.reload()
   }
   async createResource(){
     this.busy=true

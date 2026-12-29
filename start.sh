@@ -8,7 +8,7 @@ if [ ! -e .env ]; then
   done > .env
 fi
 (cd ui && npm ci --ignore-scripts)
-(cd discovery-atlas/frontend && npm ci --legacy-peer-deps --ignore-scripts && VITE_APP_NAME=HydroShare VITE_LOCAL_ZONES=1 VITE_APP_BASE=/ VITE_APP_API_URL=/hsapi/discovery-atlas npm run build)
+(cd discovery-atlas/frontend && npm ci --legacy-peer-deps --ignore-scripts && VITE_APP_NAME=HydroShare VITE_LOCAL_ZONES=1 VITE_APP_BASE=/ VITE_APP_API_URL=/api/discover npm run build)
 docker compose up -d "$@"
 for attempt in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:${REPO_PORT:-19190}/api/config >/dev/null 2>&1 &&

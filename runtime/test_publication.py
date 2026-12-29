@@ -70,7 +70,7 @@ class Publication(unittest.TestCase):
                 group=group, user=web.User.objects.get(username=name), grantor=owner
             )
         result = self.client.post(
-            f"/hsapi/resource/{self.pk}/share/view/group/{group.pk}/"
+            f"/api/resources/{self.pk}/share/view/group/{group.pk}/"
         )
         self.assertEqual(result.status_code, 204)
         self.login("bob")

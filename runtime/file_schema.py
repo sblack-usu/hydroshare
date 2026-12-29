@@ -55,3 +55,15 @@ def is_detail(key):
     return bool(
         re.fullmatch(r"\.hsmetadata/generations/[a-f0-9]{32}/manifest\.json", key)
     )
+
+
+def valid_path(name):
+    return (
+        0 < len(name.encode()) <= 768
+        and len(name.split("/")) <= 16
+        and all(
+            re.fullmatch(r"[\w-][\w. ()-]{0,179}", segment)
+            and not segment.endswith((" ", "."))
+            for segment in name.split("/")
+        )
+    )

@@ -11,7 +11,7 @@ rid = call("/api/resources", "POST", {"name": "Raster " + uuid4().hex[:8]}, stat
 ]["id"]
 root = "/api/resources/" + rid
 key = root + "/files/elevation.tif"
-edits = key + "/authored"
+edits = root + "/file-metadata/elevation.tif"
 print(rid, flush=True)
 call(key, "PUT", Path("test.tif").read_bytes(), status=202)
 
@@ -61,7 +61,7 @@ assert current["@context"][1]["prov"] == "http://www.w3.org/ns/prov#"
 value = next(t for t in manifest["values"] if t["hs:field"].endswith("band:1/name"))
 assert value["hs:selection"] == "overridden" and value["hs:superseded"]
 assert value["prov:wasGeneratedBy"] == current["prov:wasGeneratedBy"]
-call("/hsapi/resource/" + rid + "/share/view/user/bob/", "POST", status=204)
+call("/api/resources/" + rid + "/share/view/user/bob/", "POST", status=204)
 call(current["hs:manifest"]["@id"], user="bob", status=403)
 call(edits, "PUT", {}, user="bob", status=403, **{"If-Match": tag})
 subprocess.run(

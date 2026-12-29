@@ -10,7 +10,7 @@ p.on('pageerror',e=>{console.log(e.message);errors.push(e.message)})
 p.on('response',r=>{if(r.status()>=400)console.log(r.status(),r.url())})
 const click=name=>p.getByRole("button",{name,exact:true}).first().click()
 try{
- await p.goto(origin+"/signin")
+ await p.goto(origin+"/api/session?require=true")
  await p.goto(origin+"/resource-v2/"+rid)
  await p.locator(".file-detail summary").first().click()
  await click("Edit GeoTIFF metadata")

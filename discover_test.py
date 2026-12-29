@@ -4,7 +4,7 @@ from uuid import uuid4
 from acceptance import call, until
 from pathlib import Path
 
-prefix = "/hsapi/discovery-atlas/"
+prefix = "/api/discover/"
 token = "Canyon" + uuid4().hex[:8]
 scientific = "GeoTIFF" in call("/api/config")[0]["types"]
 doc = {
@@ -64,7 +64,7 @@ if scientific:
     assert results("&contentType=GeoTIFF")
 else:
     call(prefix + "search?contentType=GeoTIFF", status=400)
-acl = "/hsapi/resource/" + rid + "/access/"
+acl = "/api/resources/" + rid + "/access/"
 call(acl, "PUT", {"group_id": "researchers", "privilege": 3}, status=202)
 assert results(user="bob")
 assert call(prefix + "typeahead" + query, user="bob")[0]

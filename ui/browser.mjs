@@ -10,7 +10,7 @@ p.setDefaultTimeout(7000)
 const button=name=>p.getByRole('button',{name,exact:true}).first().click()
 const shot=async name=>p.screenshot({path:'/tmp/hsds'+name+'.png'})
 try{
- await p.goto(base+'/signin')
+ await p.goto(base+'/api/session?require=true')
  await p.goto(base+'/')
  const config=await (await p.request.get(base+'/api/config')).json()
  assert.equal(config.doiMode,'mock')
@@ -21,7 +21,7 @@ try{
  await p.getByText('Content type',{exact:true}).click()
  await p.getByText(/^File \(/).first().waitFor()
  assert.equal(await p.getByText(/^GeoTIFF \(/).count(),science?1:0)
- const filtered=p.waitForResponse(r=>r.url().includes("discovery-atlas/search?")&&r.url().includes("contentType="))
+ const filtered=p.waitForResponse(r=>r.url().includes("discover/search?")&&r.url().includes("contentType="))
  await p.getByText(science?/^GeoTIFF \(/:/^File \(/).first().click()
  await filtered
  await p.waitForURL(/ct=/)
@@ -56,7 +56,7 @@ try{
  assert.equal(record.additionalProperty[0].value,"Upper reach")
  assert.equal(record.relation[0].name,"Related field notes")
  const filename="note"+Date.now()+".txt"
- await p.locator('input[type=file]').first().setInputFiles({name:filename,mimeType:"text/plain",buffer:Buffer.from("local demo")})
+ await p.locator(".cz-upload-drop-area input[type=file]").first().setInputFiles({name:filename,mimeType:"text/plain",buffer:Buffer.from("local demo")})
  await p.getByText(filename,{exact:true}).first().waitFor()
  assert.equal(await (await p.request.get(base+"/api/resources/"+rid+"/files/"+filename)).text(),"local demo")
  await button("Manage access")

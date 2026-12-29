@@ -1,4 +1,5 @@
-from file_schema import RasterEdits, scope, sidecar, detail_key
+from file_schema import valid_path, RasterEdits, scope, sidecar, detail_key
+import contracts
 import fastjsonschema
 import json
 import doi
@@ -31,11 +32,12 @@ from settings import (
 )
 from api.celery_app import celery_app
 
-app = FastAPI(title="Standalone repository")
+app = FastAPI(title="HydroShare standalone repository", docs_url=None, redoc_url=None)
+contracts.install(app)
 catalog = MongoClient(
     "mongodb://atlas:27017/?directConnection=true"
 ).repository.discovery
-ROOT = "/hsapi/resource/{pk}/"
+ROOT = "/api/resources/{pk}/"
 ACCESS = ROOT + "access/"
 
 
@@ -89,7 +91,7 @@ def scoped_credentials(pk: str, user=Depends(member)):
     return credentials(user, pk)
 
 
-def storage(user, pk, key, body=None, match=None):
+def storage(user, pk, key, body=None, match=None, delete=False):
     """All storage policy is enforced downstream by the signed proxy."""
     if not re.fullmatch(RID, pk):
         raise HTTPException(404)
@@ -107,6 +109,9 @@ def storage(user, pk, key, body=None, match=None):
         Bucket=DATA if key.startswith("data/contents/") else META, Key=pk + "/" + key
     )
     try:
+        if delete:
+            client.delete_object(**target, IfMatch=match)
+            return Response(status_code=202)
         if body is None:
             result = client.get_object(**target)
             return Response(
@@ -134,22 +139,26 @@ def storage(user, pk, key, body=None, match=None):
 
 @app.get("/api/config")
 def config():
+    """Enabled content types, publication mode and configured resource and file form schemas."""
     return {
         "doiMode": doi.MODE,
         "profile": PROFILE,
         "types": list(ENABLED),
         "schema": schema,
+        "fileSchemas": {"GeoTIFF": RasterEdits.model_json_schema()}
+        if "GeoTIFF" in ENABLED
+        else {},
     }
 
 
 @app.get("/api/session")
-def session(user=Depends(current)):
-    return {"signedIn": user.username != "visitor"}
-
-
-@app.get("/signin")
-def me(user=Depends(member)):
-    return {"username": user.username, "id": user.pk}
+def session(require: bool = False, user=Depends(current)):
+    """Return the local session. Set require=true for a Basic authentication challenge."""
+    if user.username == "visitor":
+        if require:
+            raise HTTPException(401, "Sign in", headers={"WWW-Authenticate": "Basic"})
+        return {"signedIn": False}
+    return {"signedIn": True, "username": user.username, "id": user.pk}
 
 
 validate = fastjsonschema.compile(schema, use_default=False)
@@ -163,11 +172,6 @@ def encode_metadata(metadata):
         return json.dumps(metadata, allow_nan=False).encode()
     except (ValueError, fastjsonschema.JsonSchemaException):
         raise HTTPException(422, "Invalid authored metadata") from None
-
-
-@app.get("/api/schema")
-def edit_schema():
-    return schema
 
 
 @app.post("/api/resources", status_code=202)
@@ -254,12 +258,12 @@ def edit(
 
 
 def file_key(name):
-    if not re.fullmatch(r"[\w-][\w. -]*", name):
-        raise HTTPException(400, "Use a simple filename")
+    if not valid_path(name):
+        raise HTTPException(400, "Use safe file and folder names")
     return "data/contents/" + name
 
 
-FILE_EDIT = "/api/resources/{pk}/files/{name}/authored"
+FILE_EDIT = "/api/resources/{pk}/file-metadata/{name:path}"
 
 
 def raster_key(pk, name, user):
@@ -270,13 +274,6 @@ def raster_key(pk, name, user):
     if not any(p["name"] == name and "subjectOf" in p for p in doc["hasPart"]):
         raise HTTPException(404, "No extracted GeoTIFF")
     return sidecar(scope(name))
-
-
-@app.get("/api/schema/geotiff")
-def file_schema():
-    if "GeoTIFF" not in ENABLED:
-        raise HTTPException(404)
-    return RasterEdits.model_json_schema()
 
 
 @app.get(FILE_EDIT, response_model=RasterEdits, responses={200: ETAG})
@@ -321,7 +318,7 @@ def manifest(pk: str, generation: str, user=Depends(current)):
     return storage(user, pk, detail_key(generation))
 
 
-@app.put("/api/resources/{pk}/files/{name}", status_code=202)
+@app.put("/api/resources/{pk}/files/{name:path}", status_code=202)
 def upload(
     pk: str,
     name: str,
@@ -332,11 +329,90 @@ def upload(
     return storage(user, pk, file_key(name), data)
 
 
-@app.get("/api/resources/{pk}/files/{name}")
+@app.get("/api/resources/{pk}/files/{name:path}")
 def download(pk: str, name: str, user=Depends(current)):
     result = storage(user, pk, file_key(name))
     result.headers["Content-Disposition"] = "attachment"
     return result
+
+
+class Transfer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["copy", "move"]
+    destination: str = Field(
+        description="New relative file path. Rename is a move within a folder."
+    )
+
+
+class Transferred(BaseModel):
+    destination: str
+    etag: str
+    metadata: Literal["copied", "preserved", "absent"]
+
+
+def matched_file(user, pk, name, etag):
+    file = storage(user, pk, file_key(name))
+    if file.headers["etag"] != etag:
+        raise HTTPException(412, "File changed. Refresh the browser.")
+    return file
+
+
+@app.delete("/api/resources/{pk}/files/{name:path}", status_code=202)
+def remove_file(
+    pk: str,
+    name: str,
+    if_match: str = Header(pattern='^"[0-9a-f]{32}"$'),
+    user=Depends(member),
+):
+    """Delete the matching file. Generated metadata is removed asynchronously. Authored history is retained."""
+    matched_file(user, pk, name, if_match)
+    return storage(user, pk, file_key(name), match=if_match, delete=True)
+
+
+@app.post(
+    "/api/resources/{pk}/files/{name:path}", status_code=202, response_model=Transferred
+)
+def transfer(
+    pk: str,
+    name: str,
+    operation: Transfer,
+    if_match: str = Header(pattern='^"[0-9a-f]{32}"$'),
+    user=Depends(member),
+):
+    """Copy or move within the same resource using conditional reads and writes through the signed proxy.
+
+    The destination must be new. Existing destination metadata wins. A move deletes its source
+    only after copying successfully. Operations are not atomic. Refresh after a partial failure.
+    """
+    dest = operation.destination
+    key = file_key(dest)
+    source = matched_file(user, pk, name, if_match)
+    meta = None
+    if "GeoTIFF" in ENABLED and name.lower().endswith((".tif", ".tiff")):
+        try:
+            meta = storage(user, pk, sidecar(scope(name)))
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+    created = storage(user, pk, key, source.body)
+    status = "absent"
+    if meta is not None:
+        try:
+            storage(user, pk, sidecar(scope(dest)), meta.body)
+            status = "copied"
+        except HTTPException as exc:
+            if exc.status_code != 412:
+                raise
+            status = "preserved"
+    if operation.action == "move":
+        if (
+            meta is not None
+            and storage(user, pk, sidecar(scope(name))).headers["etag"]
+            != meta.headers["etag"]
+        ):
+            raise HTTPException(409, "Source metadata changed. Both files retained.")
+        storage(user, pk, file_key(name), match=if_match, delete=True)
+    return {"destination": dest, "etag": created.headers["etag"], "metadata": status}
 
 
 class Entry(BaseModel):
@@ -356,6 +432,7 @@ class GroupEntry(BaseModel):
 
 
 class ACL(BaseModel):
+    targets: dict | None = None
     users: list[Entry]
     groups: list[GroupEntry]
 
@@ -392,9 +469,14 @@ class EffectivePermission(BaseModel):
     permission: Literal["none", "view", "edit", "owner"]
 
 
-@app.get(ACCESS, response_model=ACL, responses=ACL_ERRORS)
-def access(pk: str, user=Depends(member)):
-    """Owners see all grants. Other readers see their direct grant and their groups."""
+@app.get(
+    ACCESS, response_model=ACL, response_model_exclude_none=True, responses=ACL_ERRORS
+)
+def access(pk: str, include_targets: bool = False, user=Depends(member)):
+    """Owners see all grants. Other readers see their direct grant and their groups.
+
+    include_targets supplies local names and eligible sharing targets for Manage Access.
+    """
     resource = resource_for(pk, user)
     grants = Grant.objects.filter(resource=resource)
     groups = GroupGrant.objects.filter(resource=resource)
@@ -402,6 +484,7 @@ def access(pk: str, user=Depends(member)):
         groups = groups.filter(group__g2ugp__user=user, group__gaccess__active=True)
         grants = grants.filter(user=user)
     return {
+        "targets": workspace.sharing(resource, user) if include_targets else None,
         "groups": [
             dict(
                 id=g.pk,
@@ -537,7 +620,7 @@ def share_group(
     change(pk, user, PC.from_string(privilege), group_id=group_id)
 
 
-@app.get("/hsapi2/resource/{pk}/permission/json/", response_model=EffectivePermission)
+@app.get("/api/resources/{pk}/permission", response_model=EffectivePermission)
 def permission(pk: str, user=Depends(current)):
     """Effective privilege for this request including public read access."""
     resource = Resource.objects.filter(pk=pk).first()
@@ -608,47 +691,12 @@ def publish(pk: str, user=Depends(member)):
     return {"doi": resource.doi}
 
 
-@app.get("/api/discover")
-def discover(q: str = "", geotiff: bool = False, user=Depends(current)):
-    """Filter Atlas candidates through current DB grants before exposing any hits."""
-    scientific = "GeoTIFF" in ENABLED
-    if geotiff and not scientific:
-        raise HTTPException(400, "GeoTIFF facet disabled")
-    pipeline = (
-        [
-            {
-                "$search": {
-                    "index": "fuzzy_search",
-                    "text": {"query": q, "path": ["name", "description", "keywords"]},
-                }
-            }
-        ]
-        if q
-        else []
-    )
-    if geotiff:
-        pipeline.append({"$match": {"raster": True}})
-    hits = []
-    for row in catalog.aggregate(pipeline):
-        resource = Resource.objects.filter(pk=row["_id"]).first()
-        if resource and privilege(user, resource) <= PC.VIEW:
-            hits.append(
-                {
-                    "id": resource.pk,
-                    "name": row["name"],
-                    "published": resource.published,
-                    **({"geotiff": row["raster"]} if scientific else {}),
-                }
-            )
-    return hits
-
-
 from discovery import routes  # noqa: E402
 
 routes(app, catalog, current)
 import workspace  # noqa: E402
 
-workspace.routes(app, member, resource_for)
+workspace.routes(app, member)
 from fastapi.openapi.utils import get_openapi  # noqa: E402
 
 
@@ -671,6 +719,7 @@ def contract():
     path["get"]["responses"]["200"]["content"] = content
     for op in [path["put"], spec["paths"]["/api/resources"]["post"]]:
         op["requestBody"]["content"] = content
+    contracts.enrich(spec)
     app.openapi_schema = spec
     return spec
 

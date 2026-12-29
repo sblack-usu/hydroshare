@@ -1,6 +1,6 @@
 # Standalone HydroShare repository
 
-This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](STANDALONE.md). Historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.
+This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](STANDALONE.md). See the [endpoint inventory and consolidation decisions](API.md). Historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.
 
 ## Start locally
 
@@ -13,9 +13,9 @@ PROFILE=scientific ./start.sh
 
 Use [the repository](http://127.0.0.1:19190/), [OpenAPI](http://127.0.0.1:19190/docs) and [the JSON contract](http://127.0.0.1:19190/openapi.json). Only the API and signed S3 proxy (port 19191) bind to loopback. The script creates ignored .env credentials once. Use **asdf / asdf** for this loopback demo or sign in as bob using BOB from .env. Never expose the demo or use its credentials in cloud deployments. Initialization preserves the asdf account and existing memberships. If only the original ID 1 alice account exists it is renamed in place. Keep .env with these volumes. Use separate browser contexts for HTTP Basic identities. Use synthetic data only.
 
-1. Sign in and create a dataset. Edit its description and keywords, save and upload test.tif.
-2. Refresh after processing. Check the canonical document, file link, download and Discover. Scientific shows GeoTIFF dimensions and a filter. Generic shows ordinary file facts.
-3. Grant bob view, change to edit, then choose none. Select group and share with researchers to exercise membership grants. Confirm access changes in Bob's window. Refresh any loaded page to recheck.
+1. Sign in and create a dataset. Edit its description and keywords, save and use Upload files to select test.tif and a second file. Try Copy and Move or rename with a folder path.
+2. Refresh after processing. Check the canonical document, file link, download and Discover. Scientific shows GeoTIFF dimensions and a filter. Try editing a band name, then reset overrides. Generic shows ordinary file facts.
+3. Grant bob view, change to edit, then choose none. Select group and share with researchers to exercise membership grants. Confirm access changes in Bob's window. Check My Resources and Collaborate in each account.
 4. In default mock mode, publish to freeze writes and allow anonymous reads. The mock identifier never resolves or contacts a DOI service.
 
 Atlas Local ties its replica set to the container hostname. Fresh installs use the stable hostname atlas. Before refreshing a pre-change volume, record the old hostname with `docker compose exec -T atlas hostname` from the original project and set ATLAS_HOSTNAME to that value in its local .env. Keep separate settings for each existing volume.
@@ -29,6 +29,13 @@ With one profile running, use Python 3.11+, uv and a Chromium executable. The te
 ```sh
 python3 acceptance.py
 python3 group_test.py
+export HEADLESS_CHROME=/path/to/chromium
+python3 file_test.py
+node ui/files.mjs
+node ui/docs.mjs
+node ui/access.mjs
+# Scientific profile only
+if [ "${PROFILE:-generic}" = scientific ]; then python3 raster_test.py; fi
 docker compose exec -T api python runtime/test_doi.py
 docker compose exec -T api python runtime/test_publication.py
 uv run --with boto3 scoped_test.py
@@ -36,7 +43,7 @@ sample=$(python3 discover_test.py) && HEADLESS_CHROME=/path/to/chromium node ui/
 PYTHONPATH=hs_s3_proxy uv run --python 3.11 --with-requirements hs_s3_proxy/requirements.txt --with pytest --with pytest-asyncio --with email-validator python -m pytest -q hs_s3_proxy/tests hs_cloudnative_schemas/tests
 ```
 
-The 372-byte synthetic GeoTIFF can be regenerated with `docker compose exec -T worker python - < fixture.py > test.tif`. The browser test uses playwright-core installed by start.sh. Wait for Atlas Search to index new writes. The OpenAPI UI may need internet for its assets.
+The 372-byte synthetic GeoTIFF can be regenerated with `docker compose exec -T worker python - < fixture.py > test.tif`. The browser test uses playwright-core installed by start.sh. Wait for Atlas Search to index new writes. Swagger assets are served locally. Validate the generated contract with `curl -fsS http://127.0.0.1:19190/openapi.json > /tmp/repository-openapi.json && uvx openapi-spec-validator /tmp/repository-openapi.json`.
 
 ## Isolated checkpoint
 

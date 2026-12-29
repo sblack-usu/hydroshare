@@ -19,47 +19,46 @@ def groups_for(user):
     return Group.objects.filter(gaccess__active=True, g2ugp__user=user).distinct()
 
 
-def routes(app, member, resource_for):
+def sharing(resource, user):
+    """Local names for access rows and eligible targets. Only owners manage published grants."""
+    level = privilege(user, resource)
+    if resource.published and level != PC.OWNER:
+        raise HTTPException(403, "Published access is public")
+    groups = groups_for(user)
+    if user.is_superuser:
+        groups = Group.objects.filter(gaccess__active=True)
+    shown = groups
+    if level == PC.OWNER:
+        grants = GroupGrant.objects.filter(resource=resource)
+        shown = Group.objects.filter(
+            Q(pk__in=groups) | Q(pk__in=grants.values("group_id"))
+        )
+    owner = (
+        Grant.objects.filter(resource=resource, privilege=PC.OWNER)
+        .order_by("pk")
+        .first()
+    )
+    return {
+        "current": user.pk,
+        "role": PC.NAMES[level],
+        "protected": owner.user_id if owner and level == PC.OWNER else None,
+        "published": resource.published,
+        "users": [
+            identity(u)
+            for u in User.objects.filter(is_active=True).exclude(username="visitor")
+        ],
+        "groups": list(shown.values("id", "name")),
+        "eligible": list(groups.values_list("pk", flat=True)),
+    }
+
+
+def routes(app, member):
     @app.get("/my-resources/", include_in_schema=False)
     @app.get("/collaborate/", include_in_schema=False)
     def page():
         return FileResponse("/vue/index.html")
 
-    @app.get("/api/resources/{pk}/sharing")
-    def sharing(pk: str, user=Depends(member)):
-        """Local names for access rows and eligible targets. Only owners manage published grants."""
-        resource = resource_for(pk, user)
-        level = privilege(user, resource)
-        if resource.published and level != PC.OWNER:
-            raise HTTPException(403, "Published access is public")
-        groups = groups_for(user)
-        if user.is_superuser:
-            groups = Group.objects.filter(gaccess__active=True)
-        shown = groups
-        if level == PC.OWNER:
-            grants = GroupGrant.objects.filter(resource=resource)
-            shown = Group.objects.filter(
-                Q(pk__in=groups) | Q(pk__in=grants.values("group_id"))
-            )
-        owner = (
-            Grant.objects.filter(resource=resource, privilege=PC.OWNER)
-            .order_by("pk")
-            .first()
-        )
-        return {
-            "current": user.pk,
-            "role": PC.NAMES[level],
-            "protected": owner.user_id if owner and level == PC.OWNER else None,
-            "published": resource.published,
-            "users": [
-                identity(u)
-                for u in User.objects.filter(is_active=True).exclude(username="visitor")
-            ],
-            "groups": list(shown.values("id", "name")),
-            "eligible": list(groups.values_list("pk", flat=True)),
-        }
-
-    @app.get("/api/workspace")
+    @app.get("/api/my-resources")
     def workspace(user=Depends(member)):
         """Return only directly granted or active membership resources, excluding public-only matches.
 

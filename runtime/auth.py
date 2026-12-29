@@ -68,7 +68,10 @@ def authorize(payload: dict):
                 }
             }
         allowed = (read and level <= PC.VIEW and (writable or canonical)) or (
-            check["action"] == "s3:PutObject"
+            (
+                check["action"] == "s3:PutObject"
+                or (check["action"] == "s3:DeleteObject" and check["bucket"] == DATA)
+            )
             and writable
             and not resource.published
             and not resource.doi

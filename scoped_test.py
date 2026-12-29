@@ -23,7 +23,7 @@ def create():
 assert call("/api/config")[0]["doiMode"] == "mock"
 rid = create()
 other = create()
-access = "/hsapi/resource/" + rid + "/access/"
+access = "/api/resources/" + rid + "/access/"
 call(access, "PUT", {"user_id": "bob", "privilege": 2}, status=202)
 keys = call("/api/resources/" + rid + "/credentials", "POST", user="bob")[0]
 client = boto3.client(
@@ -39,8 +39,16 @@ key = rid + "/data/contents/direct.txt"
 client.put_object(Bucket="repo-data", Key=key, Body=b"example", IfNoneMatch="*")
 assert client.get_object(Bucket="repo-data", Key=key)["Body"].read() == b"example"
 until(lambda: call("/api/resources/" + rid + "/metadata")[0]["hasPart"])
+try:
+    client.delete_object(Bucket="repo-data", Key=key, IfMatch='"' + "0" * 32 + '"')
+except ClientError as exc:
+    assert exc.response["ResponseMetadata"]["HTTPStatusCode"] == 412
+else:
+    raise AssertionError("Stale S3 delete was accepted")
+assert client.get_object(Bucket="repo-data", Key=key)["Body"].read() == b"example"
+print("PASS scoped stale DELETE rejected and bytes preserved")
 call(
-    "/hsapi/resource/" + other + "/access/",
+    "/api/resources/" + other + "/access/",
     "PUT",
     {"user_id": "bob", "privilege": 3},
     status=202,

@@ -7,16 +7,16 @@ from acceptance import call, until
 def run():
     assert call("/api/config")[0]["doiMode"] == "mock"
     paths = call("/openapi.json")[0]["paths"]
-    assert "post" in paths["/hsapi/resource/{pk}/share/{privilege}/group/{group_id}/"]
+    assert "post" in paths["/api/resources/{pk}/share/{privilege}/group/{group_id}/"]
     name = "Group" + uuid4().hex
     rid = call(
         "/api/resources", "POST", {"name": name, "creator": "Demo Author"}, status=202
     )[0]["id"]
-    base = "/hsapi/resource/" + rid + "/"
+    base = "/api/resources/" + rid + "/"
     acl = base + "access/"
     root = "/api/resources/" + rid
-    perm = "/hsapi2/resource/" + rid + "/permission/json/"
-    search = "/api/discover?q=" + name
+    perm = "/api/resources/" + rid + "/permission"
+    search = "/api/discover/search?term=" + name
     file = root + "/files/example.txt"
 
     def level(expected):

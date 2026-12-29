@@ -438,7 +438,7 @@ const directory = ref<{ users: Subject[]; groups: Subject[] }>({
   users: [],
   groups: [],
 });
-const base = "/hsapi/resource/" + props.resourceId + "/";
+const base = "/api/resources/" + props.resourceId + "/";
 const levels = { Owner: "owner", Change: "edit", View: "view" } as const;
 const autocompleteItems = computed(() => {
   const kind = inviteTarget.value === "users" ? "user" : "group";
@@ -486,10 +486,8 @@ async function loadData() {
   isLoading.value = true;
   loadError.value = "";
   try {
-    const [context, acl] = await Promise.all([
-      read("/api/resources/" + props.resourceId + "/sharing"),
-      read(base + "access/"),
-    ]);
+    const acl=await read(base+"access/?include_targets=true")
+    const context=acl.targets
     directory.value = context;
     currentUserId.value = context.current;
     selfAccessLevel.value = levels[context.role];

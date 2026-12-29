@@ -9,6 +9,7 @@ import re
 import requests
 import boto3
 from pymongo import MongoClient
+from botocore.exceptions import ClientError
 from settings import DATA, META, RID, ENABLED, configure
 from hs_event_s3.celery_app import celery_app as app
 
@@ -77,7 +78,21 @@ def extract(bucket, object_path, **event):
     if not re.fullmatch(RID, rid):
         raise ValueError("Unknown resource key")
     if bucket == DATA and name.startswith("data/contents/"):
-        data = s3.get_object(Bucket=DATA, Key=object_path)["Body"].read()
+        try:
+            obj = s3.get_object(Bucket=DATA, Key=object_path)
+        except ClientError as exc:
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+                raise
+            # Recheck the actual key on every event, including stale deliveries.
+            token = hashlib.sha256(name.encode()).hexdigest()
+            put(
+                rid + "/.hsmetadata/deleted/" + token + ".json",
+                {"removed": datetime.now(timezone.utc).isoformat()},
+            )
+            s3.delete_object(Bucket=META, Key=rid + "/extracted/" + token + ".json")
+            sync.delay(rid)
+            return
+        data = obj["Body"].read()
         part = _build_media_object(
             DATA,
             object_path,
@@ -86,6 +101,11 @@ def extract(bucket, object_path, **event):
             config["files"]["aws_s3_endpoint_url"],
         )
         part.pop("contentUrl", None)
+        part["etag"] = obj["ETag"]
+        token = hashlib.sha256(name.encode()).hexdigest()
+        s3.delete_object(
+            Bucket=META, Key=rid + "/.hsmetadata/deleted/" + token + ".json"
+        )
         part["name"] = name.removeprefix("data/contents/")
         if "GeoTIFF" in ENABLED and name.lower().endswith(
             tuple(ENABLED["GeoTIFF"]["extensions"])

@@ -24,8 +24,8 @@ class S3Event(BaseModel):
 
 @router.post("/event/", status_code=204)
 async def receive_s3_event(event: S3Event):
-    """Only accepted PUTs feed the standalone extraction queue."""
-    if event.action == "s3:PutObject":
+    """Only accepted PUTs and DELETEs feed the standalone extraction queue."""
+    if event.action in ("s3:PutObject", "s3:DeleteObject"):
         await run_in_threadpool(
             celery_app.send_task, "hs_extract.tasks.extract_metadata",
             kwargs=event.model_dump(), queue="extract", ignore_result=True,

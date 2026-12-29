@@ -244,7 +244,7 @@
                   data.processing
                 }}</v-alert>
                 <div id="fileExplorer" class="my-4">
-                  <div class="d-flex align-center my-3 ga-3">
+                  <div class="d-flex flex-wrap align-center my-3 ga-3">
                     <v-btn
                       variant="outlined"
                       size="small"
@@ -254,15 +254,23 @@
                       >Refresh files</v-btn
                     >
                     <template v-if="remote === false && !editing">
-                      <v-btn
-                        color="primary"
-                        size="small"
-                        prepend-icon="mdi-upload"
-                        :disabled="busy"
-                        @click="picker?.click()"
-                        >Upload file</v-btn
-                      >
-                      <input hidden ref="picker" type="file" @change="upload" />
+                      <v-btn color="primary" size="small" prepend-icon="mdi-upload" :disabled="busy"
+                        @click="uppy?.openDashboard(activeFolder())">Upload files</v-btn>
+                      <v-btn size="small" variant="outlined" prepend-icon="mdi-content-copy"
+                        :disabled="!explorer?.selectedItems?.length" @click="chooseTransfer('copy')">Copy</v-btn>
+                      <v-btn size="small" variant="outlined" :disabled="!explorer?.selectedItems?.length"
+                        @click="chooseTransfer('move')">Move or rename</v-btn>
+                      <HsUppy ref="uppy" :upload-prefix="root" @file-uploaded="uploaded" />
+                      <v-dialog v-model="transferOpen" max-width="540">
+                        <v-card :title="operation==='copy'?'Copy files':'Move or rename'">
+                          <v-card-text>
+                            <v-text-field v-model="destination" :label="selection.length===1?'Destination path':'Destination folder'" />
+                            Paths are relative to this resource. Existing files cannot be overwritten.
+                          </v-card-text>
+                          <v-card-actions><v-spacer/><v-btn @click="transferOpen=false">Cancel</v-btn>
+                          <v-btn color="primary" variant="flat" :disabled="!destination.trim()" @click="applyTransfer">Confirm</v-btn></v-card-actions>
+                        </v-card>
+                      </v-dialog>
                     </template>
                   </div>
                   <v-progress-linear v-if="busy" indeterminate />
@@ -270,10 +278,18 @@
                     fileError
                   }}</v-alert>
                   <cz-file-explorer
-                    v-else-if="tree"
+                    v-if="tree"
                     :key="revision"
                     :root-directory="tree"
-                    :is-read-only="true"
+                    ref="explorer"
+                    :is-read-only="remote || editing"
+                    :upload="uploadFiles"
+                    :max-upload-size-per-file="10485760"
+                    :rename-file-or-folder="renameFileOrFolder"
+                    :delete-file-or-folder="deleteFileOrFolder"
+                    :load-file-preview="loadFilePreview"
+                    :has-file-metadata="canDownload"
+                    @show-metadata="showMetadata"
                     :has-folders="true"
                     :can-download-item="canDownload"
                     @download="download"
@@ -701,6 +717,7 @@ const formConfig = {
 };
 const rid = encodeURIComponent(String(useRoute().params.resourceId));
 const api = "/api/resources/" + rid;
+import HsUppy from "./hs-uppy.vue"
 import CdManageAccess from "./cd.manage-access.vue"
 const showManageAccess=ref(false),message=ref(""),mode=ref("")
 onMounted(async()=>{mode.value=(await get("/api/config")).doiMode})
@@ -722,7 +739,7 @@ const remote = ref<boolean>(),
   editing = ref(false),
   busy = ref(false),
   revision = ref(0);
-const picker = ref<HTMLInputElement>(),
+const explorer=ref<any>(), uppy=ref<any>(),
   error = ref(""),
   fileError = ref("");
 let tag: string | null = null;
@@ -854,7 +871,7 @@ async function refresh() {
           (c: any) => c.children && c.name === folder,
         );
         if (!child) {
-          child = { name: folder, key: key++, children: [] };
+          child = { name: folder, key: key++, children: [], isUploaded:true };
           parent.children.push(child);
         }
         parent = child;
@@ -863,6 +880,7 @@ async function refresh() {
         key: key++,
         name,
         serverName: path,
+        etag:data.value.hasPart.find((p:any)=>p.name===path)?.etag,
         isUploaded: true,
         file: null,
       });
@@ -981,21 +999,102 @@ async function save() {
     ),
   );
 }
-async function upload() {
-  const file = picker.value?.files?.[0];
-  if (!file || editing.value) return;
-  picker.value!.value = "";
-  await write(
-    root + encodeURIComponent(file.name),
-    file,
-    null,
-    (row) => row.hasPart.some((p: any) => p.name === file.name),
-  );
+const destination=ref(""),operation=ref("copy"),transferOpen=ref(false),selection=ref<any[]>([])
+function chooseTransfer(kind:string){
+  operation.value=kind
+  selection.value=[...explorer.value.selectedItems]
+  destination.value=selection.value.length===1?explorer.value.getPathString(selection.value[0]):""
+  transferOpen.value=true
+}
+function activeFolder(){
+  const view=explorer.value
+  const item=view.activeDirectoryItem
+  return view.getPathString(item.children?item:view.getParent(item))
+}
+const pathUrl=(path:string)=>root+path.split("/").map(encodeURIComponent).join("/")
+async function loadFilePreview(item:any){
+  const r=await fetch(pathUrl(item.serverName))
+  if(!r.ok)throw Error("File unavailable")
+  return new Blob([await r.arrayBuffer()],{type:({"txt":"text/plain","csv":"text/csv","jpg":"image/jpeg","jpeg":"image/jpeg","png":"image/png","pdf":"application/pdf"} as Record<string,string>)[item.name.split(".").pop().toLowerCase()]||"application/octet-stream"})
+}
+function showMetadata(item:any){
+  const section=document.getElementById("facts-"+item.serverName) as HTMLDetailsElement
+  if(section){section.open=true;section.scrollIntoView({block:"center"})}
+}
+const pending=new Map<string,boolean>()
+let resync:number
+function waitForFiles(path:string,present=true){
+  pending.set(path,present)
+  clearTimeout(resync)
+  resync=window.setTimeout(async()=>{
+    try{
+      for(let i=0;i<30;i++){
+        const next=await loadRecord()
+        if([...pending].every(([key,exists])=>next.hasPart.some((p:any)=>p.name===key)===exists)){
+          pending.clear();await refresh();return
+        }
+        await new Promise(r=>setTimeout(r,550))
+      }
+    }catch{}
+    pending.clear()
+    fileError.value="Changes accepted. Refresh files to check processing."
+  },550)
+}
+function uploaded(file:any){waitForFiles(file.meta.dynamic_key)}
+async function uploadFiles(items:any[]){
+  const results=[]
+  for(const item of items){
+    if(item.children){results.push(true);continue}
+    const path=explorer.value.getPathString(item)
+    try{
+      const r=await fetch(pathUrl(path),{method:"PUT",headers:{"Content-Type":"application/octet-stream"},body:item.file})
+      if(!r.ok)throw Error()
+      item.serverName=path
+      item.etag=r.headers.get("etag")
+      waitForFiles(path)
+      results.push(true)
+    }catch{fileError.value="Upload failed. Check the file size, path and existing files.";results.push(false)}
+  }
+  return results
+}
+async function mutate(item:any,action:string,target=""):Promise<boolean>{
+  if(item.children){
+    for(const child of [...item.children]){
+      if(!await mutate(child,action,target+"/"+child.name))return false
+    }
+    return true
+  }
+  const source=item.serverName
+  if(!source)return false
+  try{
+    const etag=item.etag||(await fetch(pathUrl(source))).headers.get("etag")
+    if(!etag)throw Error()
+    const r=await fetch(pathUrl(source),{method:action==="delete"?"DELETE":"POST",
+      headers:{"Content-Type":"application/json","If-Match":etag},
+      body:action==="delete"?undefined:JSON.stringify({action,destination:target})})
+    if(!r.ok)throw Error()
+    if(action!=="delete")waitForFiles(target)
+    if(action!=="copy")waitForFiles(source,false)
+    return true
+  }catch{fileError.value="File change failed. Check access, source revision and destination. Refresh to see any completed changes.";return false}
+}
+async function applyTransfer(){
+  transferOpen.value=false
+  for(const item of selection.value){
+    const target=destination.value.trim()+(selection.value.length>1?"/"+item.name:"")
+    if(!await mutate(item,operation.value,target))break
+  }
+}
+function deleteFileOrFolder(item:any){return mutate(item,"delete")}
+function renameFileOrFolder(item:any,path:string){
+ const parent=explorer.value.getPathString(explorer.value.getParent(item))
+ const target=path.includes("/")||path===item.name||!parent?path:parent+"/"+path
+ return mutate(item,"move",target)
 }
 const accessRequired = ref(false)
 const signedOut = ref(false)
 async function signIn() {
-  if ((await fetch("/signin")).ok) location.reload()
+  if ((await fetch("/api/session?require=true")).ok) location.reload()
 }
 async function loadRecord(){
   const row=await get(api+"/metadata")
@@ -1013,8 +1112,8 @@ async function loadRecord(){
 }
 onMounted(async () => {
   try {
-    schema.value = await get("/api/schema");
-    role.value=(await get("/hsapi2/resource/"+rid+"/permission/json/")).permission
+    schema.value = (await get("/api/config")).schema;
+    role.value=(await get("/api/resources/"+rid+"/permission")).permission
     if (role.value === "none") {
       signedOut.value = !(await get("/api/session")).signedIn
       accessRequired.value = true

@@ -676,7 +676,7 @@ class CdSearchResults extends Vue {
 
   async created() {
     this._loadRouteParams();
-    const types=await (await fetch("/hsapi/discovery-atlas/content-types")).json()
+    const types=(await (await fetch("/api/config")).json()).types
     this.filter.contentType.options=types.map((value:string)=>({value,label:value==="file"?"File":value}))
 
     this.sendRouteParams();
@@ -764,7 +764,7 @@ class CdSearchResults extends Vue {
     for(const [k,v] of Object.entries(this.queryParams)){
       for(const item of Array.isArray(v)?v:[v]) if(item)params.append(k,String(item))
     }
-    const facets=await (await fetch("/hsapi/discovery-atlas/facets?"+params)).json()
+    const facets=await (await fetch("/api/discover/facets?"+params)).json()
     this.count=facets.total[0]?.count||0
     for(const [key,field] of [["availability","creativeWorkStatus"],["contentType","content_types"]]){
       this.filter[key].options=this.filter[key].options?.map(o=>({...o,label:(o.value==="file"?"File":o.value)+" ("+(facets[field].find((r:any)=>r._id===o.value)?.count||0)+")"}))

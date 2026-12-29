@@ -269,7 +269,7 @@ async function refresh(force = false) {
       account.value = null;
       return;
     }
-    const response = await fetch("/api/workspace");
+    const response = await fetch("/api/my-resources");
     if (!response.ok) throw Error();
     const data = await response.json();
     if (seq !== revision) return;

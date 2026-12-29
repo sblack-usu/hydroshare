@@ -21,8 +21,6 @@ export const MIN_YEAR = 2010;
 export const ENDPOINTS: { [key: string]: string } = {
   search: `${API_BASE}/search`,
   typeahead: `${API_BASE}/typeahead`,
-  typeaheadCreator: `${API_BASE}/typeahead_creator`,
-  contentTypes: `${API_BASE}/content-types`,
 };
 export const INITIAL_RANGE: [number, number] = [MIN_YEAR, MAX_YEAR];
 
