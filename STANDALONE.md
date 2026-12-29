@@ -1,0 +1,52 @@
+# Architecture checkpoint · demo/standalone-repository
+
+## Decision and scope
+
+Can an archive-only instance and a discipline-adjacent instance use one repository, with scoped S3 and configurable content types valuable enough to justify maintaining HydroShare? Compare the cost of adding another real type, operating the services and supporting ACL clients against those benefits. If the benefits fall short, evaluate community-supported alternatives such as Zenodo against the same workload and access requirements. No replacement decision or new engineering estimate follows from this proof. The prior 15–25 engineer-week estimate covered a different demo.
+
+Fresh databases only. There is no legacy migration, upstream instance, federation, OIDC or DOI provider. The starting point is fork develop 4d2ac28c4. The Compose pilot at 45bf0c641 supplied patterns for conditional requests, jobs, initialization and the in-memory raster reader.
+
+## Dependency inventory and measured reduction
+
+Tracing Python imports of hs_core, hs_composite_resource and hs_file_types found 51 files in hs_access_control, 13 in hs_rest_api, five in hs_rest_api2 and seven in django_s3. The old S3 auth SQL joined hs_core_genericresource and theme quota data. The previous event task imported resource-file linking and ORM metadata code. The standalone runtime has none of those imports.
+
+| Area | Disposition |
+| --- | --- |
+| Django | Keep auth, framework contenttypes and the user-resource subset of hs_access_control. Retain privilege codes, get_privilege and grantor/user/resource relationships. BaseResource has only short_id, published and doi. SQLite and syncdb support this single-host demo. |
+| Removed paths | Delete hs_core, descriptive ORM, hs_file_types, composite aggregations, collection, tools, ODM2, old REST routers, community and group logic, theme, legacy storage and deployment scripts. Remove obsolete migrations, SQL snapshot and tests that require those apps. |
+| Storage | Keep hs_s3_proxy and hs_s3_auth SigV4 verification and event router. Replace external SQL and cached policy with direct local grants. Use separate data and metadata buckets in private MinIO. |
+| Processing | Keep Redis, Celery app and task names, hs_extract MediaObject builder, raster adapter, cloud-native schema classes and Atlas fuzzy_search index. Remove old content-type dispatch and ORM event tasks. |
+| Browser | Reuse Mauriel’s 6016-dedicated-landing-page components at 670ce676d for Save and File URL, adapting the latter for local access. The standalone Vue shell replaces the old frontend, including its login dependencies. |
+
+Against 4d2ac28c4 the implementation commit 0dc33088d removed 2,175 tracked files and added 27. Python files fell from 940 to 46. Git reports 169,235 Python lines deleted and 1,236 added, including tests and migrations. The whole diff includes generated files, vendored assets and fixtures. Reproduce with `git diff --shortstat 4d2ac28c4 0dc33088d -- '*.py'` and `git diff --name-only --diff-filter=D 4d2ac28c4 0dc33088d | wc -l`.
+
+The previous checked-in pg.development.sql defines 206 tables, 122 prefixed hs_. Of these, 92 are in core (22), file types (43), tools (24), collection (2) and ODM2 (1). Fresh Django introspection returned 10 tables, eight framework tables and two application tables. No legacy core, file-type or aggregation tables exist. These baselines compare a historical SQL artifact with the running demo. No existing database was altered. Recheck with `docker compose exec api python -c 'import db; from django.db import connection; print(connection.introspection.table_names())'`.
+
+Worker direct Python requirements dropped from 29 distinct requirement strings in the old hs_extract manifest to seven in runtime/worker.Dockerfile. This counts extras separately and excludes transitive libraries. For example xarray, netCDF4, h5py, zarr and s3fs are no longer requested. Both profiles use the same image, including raster dependencies. The API uses Django, FastAPI, Uvicorn, boto3, pymongo, Celery/Redis and httpx. Separate proxy dependencies include fastjsonschema. No measured image or operational savings are claimed.
+
+## Authority and compatibility
+
+- POST /api/resources allocates a local UUID and owner. The wrapper signs requests for the current caller. It has no MinIO key. The proxy validates signatures and calls auth for current rights on each operation. POST /api/resources/{pk}/credentials returns a 15-minute key restricted to that UUID. Use path-style SigV4, us-east-1 and conditional writes as in scoped_test.py.
+- GET /api/resources/{pk}/authored reads repo-metadata/{pk}/.hsmetadata/user_metadata.json. PUT replaces the object with the quoted If-Match ETag. A stale edit returns 412. The same Pydantic schema drives OpenAPI, API validation, form limits and direct proxy validation. GET /api/resources/{pk}/metadata returns the derived .hsjsonld/dataset_metadata.json in the same prefix. The canonical key is read-only for clients.
+- PUT and GET /api/resources/{pk}/files/{name} use repo-data/{pk}/data/contents/{name}. Single filenames, create-only, 10 MiB maximum. Authored JSON is limited to 64 KiB. The demo buffers requests. No listing, multipart, deletion or file replacement.
+- A 202 means storage accepted the write. The auth event router enqueues extraction after proxy acceptance. The single worker writes extracted fragments, rereads authored fields, merges a schema.org Dataset and replaces the Atlas projection. During processing a GET may return the previous record or 404. Discover checks the live database before returning each hit, including text and GeoTIFF queries.
+- Preserve GET, PUT and DELETE /hsapi/resource/{pk}/access/, POST /hsapi/resource/{pk}/share/{privilege}/user/{user_id}/ and GET /hsapi2/resource/{pk}/permission/json/. User grants accept owner, edit, view, none or codes 1–4 on PUT. DELETE uses user_id. Owners manage other users. Other readers see only their own grants. Groups are empty. Differences include local UUIDs, HTTP Basic, JSON-only writes, validation errors and no group, private-link, service-account or provenance API. Legacy descriptive HSAPI endpoints are gone.
+- Owner publication requires a canonical record and persists a deterministic mock identifier locally. Reads become public and new writes are blocked. The worker refreshes publication metadata asynchronously. This does not implement permanent archival guarantees or DataCite registration.
+
+## Configuring content
+
+runtime/settings.py defines CATALOG, PROFILES and the editable schema. /api/config exposes enabled types. Generic always extracts file facts and SHA-256. Scientific additionally processes .tif and .tiff with hs_extract, shows dimensions and enables a GeoTIFF Discover filter. A failed raster parse leaves a generic file with an error description.
+
+For another type add its schema and extension mapping to the catalog, select it per profile and test both states. Add a parser for byte-derived facts, project searchable fields and wire any specialized form or visualization to enabled types. The current form has explicit controls and the worker has a GeoTIFF-specific dispatch. Arbitrary schema plug-ins are future work. Schemas express fields and constraints. They cannot alone implement parsing, multi-file grouping, map previews, ACL policy, publication, collection membership and cycle checks, or web-app launch and credential delegation. Collections and web-app connectors remain unsupported.
+
+## Evidence and remaining risks
+
+Both profiles passed acceptance.py, scoped_test.py and headless Chromium on fresh profile volumes. The checks covered the OpenAPI paths, creation, validation, conditional edits, upload and byte download, extraction, direct S3 scope across two resources, revocation with a previously issued key, Atlas text and profile filtering, mock DOI, anonymous access and write freeze. Browser checks covered sign-in, create, edit, upload, file dialog, sharing, publication and search. The retained proxy and schema suite passed 73 tests on Python 3.11 with 60 warnings. Python 3.10 lacks asyncio.timeout used by the proxy.
+
+Before broader use, add durable event reconciliation, orphan cleanup after ambiguous creation, indexing recovery, pagination and batched authorization. Coordinate in-flight writes with publication, verify extraction completeness, add migrations, test concurrent workers and harden credentials, TLS, CSRF, file parsing and service isolation. The local worker and proxy have broad storage credentials. The current demo trusts its Docker network. No load, failure recovery, accessibility, production security or DOI provider testing was done.
+
+## Cloud Run design to validate
+
+Package static Vue assets with the API. Run request-driven API, proxy and internal auth with minimum instances zero, capped concurrency and private service identity. Replace SQLite with a small managed PostgreSQL database and MinIO with S3-compatible storage after checking SigV4 and conditional-write semantics. Keep Atlas Search. A polling Celery worker needs continuous CPU and Redis. Price that baseline separately against a queue-triggered Cloud Run Job adapter with bounded batches and idempotent replay. The latter needs implementation.
+
+Measure idle and active hours, job seconds, extraction memory, DB connections, Redis and Atlas minimums, object count, storage, networking, egress and logs using archive-only and scientific workloads. Validate the illustrative under-$100/month low-use and roughly $300/month higher-use targets against observed traffic and current quotes before choosing a topology. No cloud resources were provisioned.
