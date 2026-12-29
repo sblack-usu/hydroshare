@@ -2,6 +2,7 @@
 
 from file_schema import valid_path, is_sidecar, is_detail, RasterEdits
 import asyncio
+from uuid import uuid4
 import hashlib
 import re
 from fastapi import Response
@@ -90,6 +91,11 @@ async def restrict(request, call_next):
                     validate(value)
             except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
                 return error(400, "InvalidArgument")
+    if data and request.method == "PUT":
+        if "x-amz-meta-hs-file-id" in headers:
+            return error(400, "InvalidArgument")
+        # PUT is create-only. A replayed extraction reads the same identity from S3.
+        request.state.new_file_id = uuid4().hex
     if data and request.method in {"PUT", "DELETE"}:
         if request.method == "DELETE":
             signed = re.search(r"SignedHeaders=([^, ]+)", headers["authorization"])

@@ -40,7 +40,7 @@ node ui/bulk.mjs
 python3 membership_test.py
 node ui/groups.mjs
 # Scientific profile only
-if [ "${PROFILE:-generic}" = scientific ]; then python3 raster_test.py && python3 folder_test.py; fi
+if [ "${PROFILE:-generic}" = scientific ]; then python3 raster_test.py && python3 folder_test.py && python3 identity_test.py; fi
 docker compose exec -T api python runtime/test_doi.py
 docker compose exec -T api python runtime/test_publication.py
 uv run --with boto3 scoped_test.py

@@ -37,13 +37,19 @@ def scope(name):
     return sha256(("data/contents/" + name).encode()).hexdigest()
 
 
-def sidecar(token):
-    return f".hsmetadata/files/{token}/user_metadata.json"
+def sidecar(token, identity=None):
+    # Pre-upgrade objects keep their original path until deleted.
+    suffix = ""
+    if identity:
+        if not re.fullmatch("[a-f0-9]{32}", identity):
+            raise ValueError("Invalid file identity")
+        suffix = "/" + identity
+    return f".hsmetadata/files/{token}{suffix}/user_metadata.json"
 
 
 def is_sidecar(key):
     return "GeoTIFF" in ENABLED and bool(
-        re.fullmatch(r"\.hsmetadata/files/[a-f0-9]{64}/user_metadata\.json", key)
+        re.fullmatch(r"\.hsmetadata/files/[a-f0-9]{64}(?:/[a-f0-9]{32})?/user_metadata\.json", key)
     )
 
 

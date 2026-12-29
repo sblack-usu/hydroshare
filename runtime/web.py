@@ -116,7 +116,14 @@ def storage(user, pk, key, body=None, match=None, delete=False):
             result = client.get_object(**target)
             return Response(
                 result["Body"].read(),
-                headers={"ETag": result["ETag"]},
+                headers={
+                    "ETag": result["ETag"],
+                    **(
+                        {"X-File-Identity": result["Metadata"]["hs-file-id"]}
+                        if "hs-file-id" in result["Metadata"]
+                        else {}
+                    ),
+                },
                 media_type={
                     AUTHORED: "application/json",
                     CANONICAL: "application/ld+json",
@@ -129,7 +136,12 @@ def storage(user, pk, key, body=None, match=None, delete=False):
             )
         condition = {"IfMatch": match} if match else {"IfNoneMatch": "*"}
         result = client.put_object(**target, Body=body, **condition)
-        return Response(status_code=202, headers={"ETag": result["ETag"]})
+        headers = {"ETag": result["ETag"]}
+        if identity := result["ResponseMetadata"]["HTTPHeaders"].get(
+            "x-amz-meta-hs-file-id"
+        ):
+            headers["X-File-Identity"] = identity
+        return Response(status_code=202, headers=headers)
     except ClientError as exc:
         raise HTTPException(
             exc.response["ResponseMetadata"]["HTTPStatusCode"],
@@ -266,14 +278,29 @@ def file_key(name):
 FILE_EDIT = "/api/resources/{pk}/file-metadata-overrides/{name:path}"
 
 
-def raster_key(pk, name, user):
+def raster_key(pk, name, user, expected=None):
     file_key(name)
     if "GeoTIFF" not in ENABLED:
         raise HTTPException(404, "GeoTIFF disabled")
     doc = json.loads(storage(user, pk, CANONICAL).body)
-    if not any(p["name"] == name and "subjectOf" in p for p in doc["hasPart"]):
+    part = next(
+        (p for p in doc["hasPart"] if p["name"] == name and "subjectOf" in p), None
+    )
+    if not part:
         raise HTTPException(404, "No extracted GeoTIFF")
-    return sidecar(scope(name))
+    if expected and part.get("hs:fileIdentity", "legacy") != expected:
+        raise HTTPException(409, "File identity changed. Reload before editing.")
+    return current_sidecar(user, pk, part)
+
+
+def current_sidecar(user, pk, part):
+    current = storage(user, pk, file_key(part["name"]))
+    identity = current.headers.get("X-File-Identity")
+    if identity != part.get("hs:fileIdentity") or (
+        part.get("etag") and current.headers["etag"] != part["etag"]
+    ):
+        raise HTTPException(409, "File changed. Wait for extraction before editing.")
+    return sidecar(scope(part["name"]), identity)
 
 
 @app.get(
@@ -312,12 +339,14 @@ def write_edits(
     pk: str,
     name: str,
     metadata: RasterEdits,
+    x_file_identity: str | None = Header(None, pattern=r"^(legacy|[a-f0-9]{32})$"),
     if_match: str | None = Header(None, pattern='^"[0-9a-f]{32}"$'),
     if_none_match: str | None = Header(None, pattern=r"^\*$"),
     user=Depends(current),
 ):
     """Create with If-None-Match * or replace with If-Match. Omit a field to inherit it again.
 
+    Supply X-File-Identity from the selected file to detect path reuse.
     Only descriptive values can be written. The S3 event triggers an asynchronous generation.
     """
     if bool(if_match) == bool(if_none_match):
@@ -325,7 +354,7 @@ def write_edits(
     return storage(
         user,
         pk,
-        raster_key(pk, name, user),
+        raster_key(pk, name, user, x_file_identity),
         metadata.model_dump_json(exclude_unset=True).encode(),
         if_match,
     )
@@ -411,7 +440,9 @@ def transfer(
     meta = None
     if "GeoTIFF" in ENABLED and name.lower().endswith((".tif", ".tiff")):
         try:
-            meta = storage(user, pk, sidecar(scope(name)))
+            meta = storage(
+                user, pk, sidecar(scope(name), source.headers.get("X-File-Identity"))
+            )
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
@@ -419,7 +450,12 @@ def transfer(
     status = "absent"
     if meta is not None:
         try:
-            storage(user, pk, sidecar(scope(dest)), meta.body)
+            identity = created.headers.get("X-File-Identity")
+            if not identity:
+                raise HTTPException(
+                    409, "Destination identity unavailable. Both files retained."
+                )
+            storage(user, pk, sidecar(scope(dest), identity), meta.body)
             status = "copied"
         except HTTPException as exc:
             if exc.status_code != 412:
@@ -428,7 +464,9 @@ def transfer(
     if operation.action == "move":
         if (
             meta is not None
-            and storage(user, pk, sidecar(scope(name))).headers["etag"]
+            and storage(
+                user, pk, sidecar(scope(name), source.headers.get("X-File-Identity"))
+            ).headers["etag"]
             != meta.headers["etag"]
         ):
             raise HTTPException(409, "Source metadata changed. Both files retained.")
@@ -687,8 +725,9 @@ def publish(pk: str, user=Depends(member)):
                 for part in rasters:
                     token = scope(part["name"])
                     expected = inputs.get(token + ":user", {}).get("etag")
+                    user_key = current_sidecar(user, pk, part)
                     try:
-                        actual = storage(user, pk, sidecar(token)).headers["etag"]
+                        actual = storage(user, pk, user_key).headers["etag"]
                     except HTTPException as exc:
                         if exc.status_code != 404:
                             raise

@@ -16,7 +16,7 @@ CONTEXT = {
 POLICY = {
     "version": "raster-1",
     "keywords": "trim-casefold-first-display-v1",
-    "scope": "file-path-sha256",
+    "scope": "file-path-sha256-with-create-identity-v2",
     "editable": {
         "name": "name",
         "description": "description",
@@ -64,7 +64,14 @@ def keywords(extracted, edits):
 
 def merge_file(raw, edits, trace):
     part = deepcopy(raw)
-    for field in ("name", "etag", "sha256", "contentSize", "encodingFormat"):
+    for field in (
+        "name",
+        "hs:fileIdentity",
+        "etag",
+        "sha256",
+        "contentSize",
+        "encodingFormat",
+    ):
         if field in part:
             trace(field, ["system"], "protected")
     dataset = part.get("subjectOf")
@@ -233,7 +240,9 @@ class Generation:
         )
         edits = {}
         if "subjectOf" in raw:
-            edits = self.source(token, "user", sidecar(token), True)
+            edits = self.source(
+                token, "user", sidecar(token, raw.get("hs:fileIdentity")), True
+            )
             RasterEdits.model_validate(edits)
         summary = []
         part = merge_file(raw, edits, self.trace(token, summary))

@@ -119,14 +119,14 @@ OPS = {
         META,
         "Read authored GeoTIFF overrides",
         "Scientific only. Requires current editor or owner rights.",
-        [403, 404],
+        [403, 404, 409],
     ),
     "write_edits": (
         META,
         "Set or reset GeoTIFF overrides",
         EDIT
         + " Scientific only. An empty object resets all overrides. Use clear for optional inherited values.",
-        [403, 404, 412, 413, 428],
+        [403, 404, 409, 412, 413, 428],
     ),
     "manifest": (
         META,
@@ -232,6 +232,7 @@ OPS = {
     ),
 }
 PARAMS = {
+    "x-file-identity": "Selected hasPart item's hs:fileIdentity or legacy for a pre-upgrade file. Mismatch gives 409.",
     "gid": "Local group ID from Find groups.",
     "uid": "Existing group member's numeric user ID.",
     "request_id": "Pending request or invitation ID from the group detail.",
@@ -362,6 +363,7 @@ class FileFacts(BaseModel):
     name: str
     sha256: str
     etag: str | None = None
+    file_identity: str | None = Field(None, alias="hs:fileIdentity")
     subjectOf: dict | None = None
     sources: list[SelectedValue] = Field(default_factory=list, alias="hs:sources")
 

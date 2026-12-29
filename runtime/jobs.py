@@ -102,6 +102,8 @@ def extract(bucket, object_path, **event):
         )
         part.pop("contentUrl", None)
         part["etag"] = obj["ETag"]
+        if identity := obj["Metadata"].get("hs-file-id"):
+            part["hs:fileIdentity"] = identity
         token = hashlib.sha256(name.encode()).hexdigest()
         s3.delete_object(
             Bucket=META, Key=rid + "/.hsmetadata/deleted/" + token + ".json"

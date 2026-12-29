@@ -230,6 +230,10 @@ async def proxy_s3_request(request: Request, full_path: str):
                                 status_code=412, media_type="application/xml")
             if current.status_code != 200:
                 return Response(status_code=current.status_code if current.status_code >= 400 else 502)
+        # Add system metadata after caller verification, before the backend signature.
+        identity = getattr(request.state, "new_file_id", None)
+        if identity:
+            headers = {**headers, "x-amz-meta-hs-file-id": identity}
         response = await s3_proxy.proxy_request(
             method=method, path=path, headers=headers,
             query_params=query_params, body=body if body else None,
@@ -240,6 +244,8 @@ async def proxy_s3_request(request: Request, full_path: str):
         return Response(content=b"<Error><Code>InternalError</Code><Message>Internal Server Error</Message></Error>",
                         status_code=500, media_type="application/xml")
 
+    if identity and 200 <= response.status_code < 300:
+        response.headers["x-amz-meta-hs-file-id"] = identity
     try:
         await notify_s3_operation(
             action=action, status_code=response.status_code, bucket=authz_bucket,

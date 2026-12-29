@@ -119,6 +119,7 @@ const open = ref(false),
   error = ref(""),
   notice = ref("");
 let etag: string | null = null;
+let selectedIdentity = "";
 const path = computed(
   () =>
     props.api + "/file-metadata-overrides/" + props.file.name.split("/").map(encodeURIComponent).join("/"),
@@ -143,6 +144,7 @@ function reset() {
 }
 async function edit() {
   error.value = notice.value = "";
+  selectedIdentity = props.file["hs:fileIdentity"] || "legacy";
   schema.value = null;
   open.value = true;
   try {
@@ -171,12 +173,12 @@ async function save() {
     const condition = etag ? { "If-Match": etag } : { "If-None-Match": "*" };
     const response = await fetch(path.value, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", ...condition },
+      headers: { "Content-Type": "application/json", "X-File-Identity": selectedIdentity, ...condition },
       body: JSON.stringify(body),
     });
     if (!response.ok)
       throw Error(
-        response.status === 412
+        response.status === 409 ? "The file changed. Refresh before editing." : response.status === 412
           ? "Another edit was saved. Cancel and reopen to load it."
           : "Check the field values, clear selections and your editing permission.",
       );

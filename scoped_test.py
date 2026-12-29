@@ -36,7 +36,19 @@ client = boto3.client(
     ),
 )
 key = rid + "/data/contents/direct.txt"
+denied(
+    lambda: client.put_object(
+        Bucket="repo-data",
+        Key=key,
+        Body=b"example",
+        IfNoneMatch="*",
+        Metadata={"hs-file-id": "0" * 32},
+    )
+)
 client.put_object(Bucket="repo-data", Key=key, Body=b"example", IfNoneMatch="*")
+assert (
+    len(client.get_object(Bucket="repo-data", Key=key)["Metadata"]["hs-file-id"]) == 32
+)
 assert client.get_object(Bucket="repo-data", Key=key)["Body"].read() == b"example"
 until(lambda: call("/api/resources/" + rid + "/metadata")[0]["hasPart"])
 try:

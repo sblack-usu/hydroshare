@@ -42,6 +42,8 @@ Read GET /api/resources/{pk}/metadata for effective file values. For example, gi
 
 GET /api/resources/{pk}/file-metadata-overrides/{name} reads only the optional authored GeoTIFF document. When the file has extracted metadata and the override key alone is missing (S3 NoSuchKey), the API returns **204** without an ETag. Create with `If-None-Match: *`. A stored reset returns **200** with `{}` and an ETag. Use that ETag with If-Match for the next edit. A **404** means the dataset or extracted GeoTIFF is unavailable or the profile disables GeoTIFF.
 
+For PUT include the selected file's `hs:fileIdentity` in `X-File-Identity` (use `legacy` when absent). A 409 requires refreshing the dataset. This guards an open editor against deletion and recreation at the same path. Each new file has its own override document. Explicit copy and move carry authored fields to the new identity. Re-extraction preserves identity.
+
 ## Write semantics
 
 The wrapper hides object keys and signs requests to the proxy. The proxy checks current local access. Read the authored ETag before replacing a document. Send its quoted value in If-Match. A missing file override uses If-None-Match with a single asterisk on creation. On 412 reload before retrying. File move and deletion use the file ETag. Destinations must be new. See [file handling](STANDALONE.md#file-browser) for partial failures.
