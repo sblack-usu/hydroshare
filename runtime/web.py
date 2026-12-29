@@ -561,6 +561,9 @@ def discover(q: str = "", geotiff: bool = False, user=Depends(current)):
 from discovery import routes  # noqa: E402
 
 routes(app, catalog, current)
+import workspace  # noqa: E402
+
+workspace.routes(app, member, resource_for)
 from fastapi.openapi.utils import get_openapi  # noqa: E402
 
 

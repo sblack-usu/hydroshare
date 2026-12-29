@@ -3,6 +3,11 @@ import CdSearchResults from "@/components/search-results/cd.search-results.vue";
 import CdFooter from "@/components/base/cd.footer.vue";
 
 export const routes: RouteRecordRaw[] = [
+  ...["my-resources", "collaborate"].map(name => ({
+    name, path: "/" + name + "/",
+    components: { content: () => import("./components/workspace.vue") },
+    meta: { title: name === "collaborate" ? "Collaborate" : "My Resources" },
+  })),
   {
     name: "search",
     path: "/",

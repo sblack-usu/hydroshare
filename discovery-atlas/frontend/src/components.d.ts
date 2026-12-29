@@ -11,10 +11,10 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
-    AccessPanel: typeof import('./components/landing-page/access-panel.vue')['default']
     'Cd.authorProfile': typeof import('./components/landing-page/cd.author-profile.vue')['default']
     'Cd.fileUrlDialog': typeof import('./components/landing-page/cd.file-url-dialog.vue')['default']
     'Cd.footer': typeof import('./components/base/cd.footer.vue')['default']
+    'Cd.manageAccess': typeof import('./components/landing-page/cd.manage-access.vue')['default']
     'Cd.rangeInput': typeof import('./components/search-results/cd.range-input.vue')['default']
     'Cd.saveButton': typeof import('./components/landing-page/cd.save-button.vue')['default']
     'Cd.search': typeof import('./components/search/cd.search.vue')['default']
@@ -27,5 +27,6 @@ declare module 'vue' {
     PilotToc: typeof import('./components/landing-page/pilot-toc.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    Workspace: typeof import('./components/workspace.vue')['default']
   }
 }

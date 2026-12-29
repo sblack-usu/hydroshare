@@ -73,7 +73,12 @@
               }}
             </p>
           </div>
-          <AccessPanel v-if="role==='owner' && !editing" :rid="rid" :published="data.creativeWorkStatus.name==='Published'" />
+          <div v-if="!editing && (role==='owner' || data.creativeWorkStatus.name!=='Published')" class="d-flex flex-wrap ga-2 mb-4">
+            <v-btn size="small" prepend-icon="mdi-account-multiple" variant="outlined" @click="showManageAccess=true">Manage access</v-btn>
+            <cd-manage-access v-model="showManageAccess" :resource-id="rid" />
+            <v-btn v-if="role==='owner' && data.creativeWorkStatus.name!=='Published'" size="small" variant="outlined" @click="publish">Publish with {{mode}} DOI</v-btn>
+            <span>{{message}}</span>
+          </div>
           <v-divider style="flex: none"></v-divider>
 
           <v-select
@@ -695,7 +700,16 @@ const formConfig = {
 };
 const rid = encodeURIComponent(String(useRoute().params.resourceId));
 const api = "/api/resources/" + rid;
-import AccessPanel from "./access-panel.vue"
+import CdManageAccess from "./cd.manage-access.vue"
+const showManageAccess=ref(false),message=ref(""),mode=ref("")
+onMounted(async()=>{mode.value=(await get("/api/config")).doiMode})
+async function publish(){
+ if(!confirm("Enable public reads and freeze content with a "+mode.value+" DOI?"))return
+ const r=await fetch("/api/resources/"+rid+"/publish",{method:"POST"})
+ if(!r.ok){message.value=(await r.json()).detail;return}
+ location.reload()
+}
+
 const role=ref("")
 const root = api+"/files/";
 const authored = api + "/authored";

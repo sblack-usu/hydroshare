@@ -4,6 +4,8 @@
       <nav aria-label="Main">
         <router-link to="/" class="brand"><v-icon icon="mdi-water" /> HydroShare</router-link>
         <router-link to="/">Discover</router-link>
+        <router-link to="/my-resources/">My Resources</router-link>
+        <router-link to="/collaborate/">Collaborate</router-link>
         <v-btn v-if="!signedIn" variant="text" @click="login">Sign in</v-btn>
         <v-btn v-else variant="text" @click="creating=true">Create resource</v-btn>
         <v-dialog v-model="creating" max-width="520"><v-card title="Create a resource"><v-card-text>
