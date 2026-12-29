@@ -15,6 +15,14 @@ const assert = require("node:assert/strict");
     await context.route("**/*", (r) =>
       new URL(r.request().url()).origin === url ? r.continue() : r.abort(),
     );
+    await context.addInitScript(() => {
+      window.blockedStyles = [];
+      document.addEventListener("securitypolicyviolation", (event) => {
+        if (/^(style|font)-src/.test(event.violatedDirective)) {
+          window.blockedStyles.push(event.violatedDirective);
+        }
+      });
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on("response", (r) => {
@@ -25,6 +33,18 @@ const assert = require("node:assert/strict");
     const link = page.getByRole("link", { name: "Logan terrain" });
     await link.waitFor();
     assert.equal(await page.getByText("ciroh fixture").count(), 0);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      if (![...document.fonts].some((f) => f.family === "Inter" && f.status === "loaded")) {
+        throw new Error("Local text font did not load");
+      }
+      for (const file of ["orcid.logo.icon.svg", "researchgate.png", "researcherID.png", "google-scholar.svg"]) {
+        const icon = new Image();
+        icon.src = "/static/static/img/" + file;
+        await icon.decode();
+      }
+    });
+    assert.deepEqual(await page.evaluate(() => window.blockedStyles), []);
     const tab = context.waitForEvent("page");
     await link.click();
     const landing = await tab;
@@ -71,6 +91,7 @@ const assert = require("node:assert/strict");
     const downloaded = landing.waitForEvent("download");
     await landing.getByText("Download", { exact: true }).last().click();
     assert.equal(fs.readFileSync(await (await downloaded).path(), "utf8"), "local fixture");
+    assert.deepEqual(await landing.evaluate(() => window.blockedStyles), []);
     console.log("PASS edit/save/reload, upload, inventory and explorer download");
     console.log("PASS Vue Discover → resource → extracted raster");
   } finally {

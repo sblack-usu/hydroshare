@@ -13,6 +13,7 @@ x-api: &api
     context: .
     additional_contexts:
       frontend: ../../discovery-atlas/frontend
+      profile_icons: ../../theme/static/img
   environment: *runtime
   networks: [local]
   working_dir: /pilot
