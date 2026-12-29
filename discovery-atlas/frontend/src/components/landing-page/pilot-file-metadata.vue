@@ -8,7 +8,7 @@
       </summary>
       <div class="facts-body">
         <dl>
-          <div><dt>Source</dt><dd>Pilot MinIO</dd></div>
+          <div><dt>Source</dt><dd>{{ file.pilotSource === "beta" ? "HydroShare beta" : "Pilot MinIO" }}</dd></div>
           <div v-if="file.encodingFormat"><dt>Format</dt><dd>{{ file.encodingFormat }}</dd></div>
           <div v-if="file.contentSize != null"><dt>Size</dt><dd>{{ file.contentSize }}</dd></div>
           <div v-for="dim in file.subjectOf?.dimensions" :key="dim.name">

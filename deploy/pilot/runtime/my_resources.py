@@ -9,7 +9,7 @@ SIZE = 10
 ID = re.compile("[0-9a-f]{32}")
 
 
-def listing(api, token, deadline, page, term):
+def listing(api, token, deadline, page, term, *, eligibility=None):
     require(0 < page <= 100000 and len(term) <= 100)
     require(time.time() < deadline)
     user = api.call(INFO, token=token)
@@ -28,7 +28,15 @@ def listing(api, token, deadline, page, term):
         role = api.call("/hsapi2/resource/" + rid + "/permission/json/", token=token)["permission"]
         if role != "owner":
             return
-        return dict(id=rid, title=title[:300])
+        item = dict(id=rid, title=title[:300])
+        if eligibility:
+            try:
+                item["eligible"] = eligibility(api, token, deadline, rid)
+                if not item["eligible"]:
+                    item["reason"] = "Requires a private, editable resource"
+            except Exception:
+                item.update(eligible=False, reason="Cannot verify eligibility")
+        return item
 
     from concurrent.futures import ThreadPoolExecutor
 

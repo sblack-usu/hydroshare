@@ -42,3 +42,25 @@ body {
 p {
   max-width: 70rem;
 }
+
+// Single-column layouts use the full width up to the 2-column breakpoint (lg).
+@media (min-width: 768px) and (max-width: 1279px) {
+  #main-container.main-container--fluid-md {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 1600px) {
+  html.pilot #main-container {
+    width: 1600px;
+    max-width: 1600px;
+  }
+}
+
+@media (min-width: 1920px) {
+  html.pilot #main-container {
+    width: 1800px;
+    max-width: 1800px;
+  }
+}

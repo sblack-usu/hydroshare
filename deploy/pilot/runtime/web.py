@@ -9,11 +9,21 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from settings import resources, secret, beta, zone_for
+from settings import (
+    resources,
+    secret,
+    beta,
+    zone_for,
+    owner_for,
+    creation_zones,
+    default_zone,
+)
 import beta_access
 from storage import routes
 
-db = MongoClient("mongodb://atlas:27017/?directConnection=true", serverSelectionTimeoutMS=3000).pilot
+db = MongoClient(
+    "mongodb://atlas:27017/?directConnection=true", serverSelectionTimeoutMS=3000
+).pilot
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -23,8 +33,9 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 def owner(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
     if beta:
         beta_access.session(request)
-        if "rid" in request.path_params:
-            beta_access.check(request, request.path_params["rid"])
+        rid = request.path_params.get("rid")
+        if rid is not None and zone_for(rid) not in creation_zones:
+            beta_access.check(request, rid)
         return "overlay"
     if not credentials:
         raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
@@ -51,20 +62,53 @@ async def privacy(request, call_next):
 
 
 @app.get("/api/my-resources")
-def mine(request: Request, page: int = 1, term: str = ""):
+def mine(
+    request: Request,
+    page: int = 1,
+    term: str = "",
+    local: bool = False,
+    user=Depends(owner),
+):
+    if local or not beta:
+        import re
+
+        if not 1 <= page <= 100000 or len(term) > 256:
+            raise HTTPException(400)
+        query = local_scope(user)
+        if term.strip():
+            query["name"] = {"$regex": re.escape(term.strip()), "$options": "i"}
+        rows = list(
+            db.discovery.find(query, {"name": 1, "zone": 1})
+            .sort("_id", 1)
+            .skip((page - 1) * 10)
+            .limit(11)
+        )
+        return {
+            "rows": [
+                {"id": r["_id"], "title": r["name"], "zone": r["zone"]}
+                for r in rows[:10]
+            ],
+            "more": len(rows) > 10,
+        }
     result = beta_access.mine(request, page, term)
     ids = [item["id"] for item in result["rows"]]
-    registered = set(db.discovery.distinct("_id", {"zone": "overlay", "_id": {"$in": ids}}))
+    registered = {
+        r["_id"]: r
+        for r in db.discovery.find(
+            {"zone": "overlay", "_id": {"$in": ids}}, {"processing": 1, "name": 1}
+        )
+    }
     for row in result["rows"]:
-        row["registered"] = row["id"] in registered
+        indexed = registered.get(row["id"])
+        row["registered"] = bool(indexed)
+        if indexed and row["eligible"]:
+            row.update(processing=indexed.get("processing"), title=indexed["name"])
     return result
 
 
 @app.get("/api/session")
-def status(request: Request):
-    if beta:
-        beta_access.session(request)
-    return {"hydroshare": beta}
+def status(user=Depends(owner)):
+    return {"hydroshare": beta, "creationZone": default_zone}
 
 
 @app.get("/")
@@ -86,14 +130,24 @@ def vue(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
 
 @app.get("/api/resources/{rid}")
 def resource(rid: str, request: Request, user=Depends(owner)):
-    if zone_for(rid) != user:
+    if owner_for(rid) != user:
         raise HTTPException(404)
-    row = db.discovery.find_one({"_id": rid, "zone": user})
-    if user == "overlay":
+    zone = zone_for(rid)
+    row = db.discovery.find_one({"_id": rid, "zone": zone})
+    if zone == "overlay":
+        if not request.state.editable:
+            row = None
         document = row["document"][0] if row else beta_access.preview(request, rid)
-        return dict(document, pilotEditable=request.state.editable, pilotRegistered=bool(row))
+        return dict(
+            document,
+            pilotEditable=request.state.editable,
+            pilotRegistered=bool(row),
+            processing=row.get("processing") if row else None,
+        )
     if not row:
         raise HTTPException(404)
+    if zone in creation_zones:
+        return dict(row["document"][0], pilotZone=zone)
     return row["document"][0]
 
 
@@ -102,11 +156,17 @@ def types(request: Request, user=Depends(owner)):
     return db.discovery.distinct("content_types", scope_for(user, request))
 
 
+def local_scope(user):
+    return {"zone": {"$in": sorted(creation_zones)}, "owner": user}
+
+
 def scope_for(user, request):
     if user == "overlay":
         ids = db.discovery.distinct("_id", {"zone": "overlay"})
-        return {"zone": "overlay", "_id": {"$in": beta_access.visible(request, ids)}}
-    return {"zone": user, "_id": {"$in": [rid for rid, owner in resources.items() if owner == user]}}
+        visible = beta_access.visible(request, ids) if ids else []
+    else:
+        visible = [rid for rid, principal in resources.items() if principal == user]
+    return {"$or": [local_scope(user), {"zone": user, "_id": {"$in": visible}}]}
 
 
 @app.get("/hsapi/discovery-atlas/{operation}")
@@ -123,7 +183,11 @@ def discover(
         raise HTTPException(404)
     if not 1 <= pageSize <= 100 or pageNumber < 1 or len(term) > 256:
         raise HTTPException(400)
-    offset = int(paginationToken) if paginationToken.isdecimal() else (pageNumber - 1) * pageSize
+    offset = (
+        int(paginationToken)
+        if paginationToken.isdecimal()
+        else (pageNumber - 1) * pageSize
+    )
     scope = scope_for(user, request)
     for name, field in (
         ("keyword", "keywords"),
@@ -140,11 +204,21 @@ def discover(
             {
                 "$search": {
                     "index": "fuzzy_search",
-                    "text": {"query": term, "path": ["name", "description", "keywords", "content_types"]},
+                    "text": {
+                        "query": term,
+                        "path": ["name", "description", "keywords", "content_types"],
+                    },
                 }
             }
         )
-    pipeline.extend([{"$match": scope}, {"$sort": {"_id": 1}}, {"$skip": offset}, {"$limit": pageSize}])
+    pipeline.extend(
+        [
+            {"$match": scope},
+            {"$sort": {"_id": 1}},
+            {"$skip": offset},
+            {"$limit": pageSize},
+        ]
+    )
     try:
         rows = list(db.discovery.aggregate(pipeline, maxTimeMS=5000))
     except PyMongoError:
@@ -152,7 +226,12 @@ def discover(
     if operation != "search":
         return [dict(row["document"][0], highlights=[]) for row in rows]
     return [
-        {"_id": row["_id"], "document": row["document"], "paginationToken": str(i), "highlights": []}
+        {
+            "_id": row["_id"],
+            "document": row["document"],
+            "paginationToken": str(i),
+            "highlights": [],
+        }
         for i, row in enumerate(rows, offset + 1)
     ]
 

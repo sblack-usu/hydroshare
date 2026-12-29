@@ -1,0 +1,15 @@
+# Loopback test only. Never combine this override with beta.yaml.
+services:
+  api:
+    environment: {PILOT_HYDROSHARE: "1", PILOT_TEST_FIXTURES: "1"}
+    volumes: ["./tests/mock.py:/mock.py:ro","./.local/logan.tif:/logan.tif:ro"]
+    ports: !override ["127.0.0.1:19368:8000"]
+    command: python -m uvicorn mock:app --app-dir / --host 0.0.0.0 --port 8000 --no-access-log
+  worker:
+    environment: {PILOT_HYDROSHARE: "1"}
+  s3-proxy:
+    ports: !reset []
+    environment: {PILOT_HYDROSHARE: "1"}
+    networks: !override [local]
+  auth:
+    environment: {PILOT_HYDROSHARE: "1"}

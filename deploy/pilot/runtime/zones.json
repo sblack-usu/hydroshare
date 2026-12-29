@@ -1,5 +1,6 @@
 {
   "river": {"bucket_name":"pilot-river","aws_s3_endpoint_url":"http://minio:9000","resource":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "ciroh": {"bucket_name":"pilot-ciroh","aws_s3_endpoint_url":"http://minio:9000","resource":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "drafts": {"bucket_name":"pilot-resources","aws_s3_endpoint_url":"http://minio:9000","creation":true,"default":true},
   "beta": {"bucket_name":"hydroshare-sandbox-dev-cloud-native-resource","aws_s3_endpoint_url":"https://s3.beta.hydroshare.org","remote":true}
 }

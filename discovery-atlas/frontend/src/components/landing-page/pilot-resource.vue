@@ -1,81 +1,688 @@
 <template>
-  <v-container>
-    <div v-if="!remote" class="d-flex align-center ga-4 mb-4">
-      <router-link to="/">Discover</router-link>
-      <v-spacer />
-    </div>
-    <v-alert v-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
-    <v-skeleton-loader v-if="!data && !error" type="card" />
-    <template v-if="data">
-      <div class="d-flex align-center flex-wrap ga-3 mb-3">
-        <h1 class="text-h4">{{ data.name }}</h1>
-        <v-chip size="small">{{ data.creativeWorkStatus.name }}</v-chip>
-        <v-spacer />
-        <v-btn
-          v-if="!editing && data.pilotEditable !== false && !data.partial"
-          :disabled="busy"
-          color="primary"
-          @click="edit"
-          >Edit metadata</v-btn
-        >
-      </div>
-      <p v-if="remote" class="mb-4">
-        Beta files are read only.
-        <span v-if="data.partial"
-          >Showing a partial preview because legacy conversion failed. Editing is disabled.</span
-        >
-        <span v-else-if="!data.pilotEditable"
-          >Only private, unpublished and editable resources can be edited.</span
-        >
-        <span v-else>Saving stores metadata in the pilot bucket only.</span>
-      </p>
-      <template v-if="editing">
-        <div @input.capture="recordInput" :inert="busy">
-          <cz-form v-model="draft" :schema="schema" :uischema="layout" :config="formConfig" />
-        </div>
-        <div class="d-flex ga-3 my-4">
-          <v-btn :loading="busy" color="primary" @click="save">Save metadata</v-btn>
-          <v-btn :disabled="busy" @click="editing = false">Cancel</v-btn>
-        </div>
-      </template>
-      <template v-else>
-        <CdAuthorProfile v-for="creator in data.creator" :key="creator.name" :creator="creator" />
-        <div v-if="data.description" class="my-6">
-          <h2 class="text-h6">Abstract</h2>
-          <p>{{ data.description }}</p>
-        </div>
-        <v-chip v-for="word in data.keywords" :key="word" class="mr-2">{{ word }}</v-chip>
-        <cz-form
-          v-if="extra.elements.length"
-          :key="revision"
-          :model-value="data"
-          :schema="schema"
-          :uischema="extra"
-          :config="{ ...formConfig, isViewMode: true, isReadOnly: true }"
-        />
-      </template>
-      <h2 class="text-h6 mt-6">Content</h2>
-      <div class="d-flex align-center my-3 ga-3">
-        <v-btn :disabled="busy" @click="refresh">Refresh files</v-btn>
-        <template v-if="remote === false && !editing">
-          <v-btn :disabled="busy" @click="picker?.click()">Upload file</v-btn>
-          <input hidden ref="picker" type="file" @change="upload" />
+  <div class="app-shell">
+    <PilotToc v-if="data" :items="tocItems" />
+    <div class="app-content">
+      <v-container :fluid="$vuetify.display.mdAndDown">
+        <v-alert v-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
+        <v-skeleton-loader v-if="!data && !error" type="card" />
+        <template v-if="data">
+          <div id="overview" class="resource-header mb-6">
+            <h1 class="text-h5 font-weight-bold flex-grow-1 ma-0 mb-2">
+              {{ data.name }}
+            </h1>
+            <div class="d-flex flex-wrap align-center ga-3">
+              <img
+                :src="
+                  contentTypeLogos[data.additionalType] ||
+                  contentTypeLogos.CompositeResource
+                "
+                alt="Resource"
+                class="resource-type-icon flex-shrink-0"
+              />
+              <v-chip
+                v-if="data.creativeWorkStatus"
+                size="small"
+                :color="getStatusColor(data.creativeWorkStatus.name)"
+                variant="flat"
+                label
+                >{{ data.creativeWorkStatus.name }}</v-chip
+              >
+              <span class="text-body-2 text-medium-emphasis">{{
+                data.pilotZone
+                  ? "Pilot · " + data.pilotZone
+                  : remote
+                    ? "HydroShare beta · read-only files"
+                    : "Pilot"
+              }}</span>
+              <v-spacer />
+              <v-btn
+                v-if="!editing && data.pilotEditable !== false && !data.partial"
+                size="small"
+                color="primary"
+                prepend-icon="mdi-pen"
+                variant="outlined"
+                :disabled="busy"
+                @click="edit"
+                >Edit metadata</v-btn
+              >
+              <template v-if="editing">
+                <v-btn
+                  size="small"
+                  variant="outlined"
+                  prepend-icon="mdi-arrow-left"
+                  :disabled="busy"
+                  @mousedown.prevent @click="editing = false"
+                  >Back</v-btn
+                >
+                <v-btn
+                  size="small"
+                  color="primary"
+                  :loading="busy"
+                  @mousedown.prevent @click="save"
+                  >Save</v-btn
+                >
+              </template>
+            </div>
+            <p
+              v-if="data.partial || data.pilotEditable === false"
+              class="text-body-2 mt-3"
+            >
+              {{
+                data.partial
+                  ? "Partial preview. Editing is unavailable."
+                  : "Only private, unpublished and editable resources can be edited."
+              }}
+            </p>
+          </div>
+          <v-divider></v-divider>
+
+          <v-select
+            v-if="tocItems.length"
+            class="mobile-toc mt-4"
+            :items="tocItems"
+            item-title="text"
+            item-value="to"
+            density="compact"
+            variant="outlined"
+            hide-details
+            prepend-inner-icon="mdi-format-list-bulleted"
+            label="Jump to section"
+            :model-value="null"
+            @update:model-value="scrollToSection"
+          >
+            <template #item="{ props, item }">
+              <v-list-item
+                v-bind="props"
+                :class="{
+                  'ps-8': item.raw.level && item.raw.level >= 4,
+                }"
+              />
+            </template>
+          </v-select>
+
+          <div class="d-flex flex-column flex-lg-row mt-6 single-col-layout">
+            <v-container
+              class="page-content pa-0"
+              :class="{ 'is-sm': $vuetify.display.mdAndDown }"
+              fluid
+            >
+              <template v-if="editing">
+                <div v-bind="headingAttr" id="details">Resource details</div>
+                <p class="mb-4 text-body-2">
+                  Saving updates pilot metadata only.
+                </p>
+                <div @input.capture="recordInput" :inert="busy">
+                  <section
+                    v-for="group in mainGroups"
+                    :key="group.id"
+                    :id="group.id"
+                    class="mb-6 field"
+                  >
+                    <div v-if="group.label" v-bind="headingAttr">
+                      {{ group.label }}
+                    </div>
+                    <cz-form
+                      :model-value="project(group.keys)"
+                      :schema="group.schema"
+                      :uischema="group.layout"
+                      :config="formConfig"
+                      @update:model-value="updateFields(group.keys, $event)"
+                    />
+                  </section>
+                </div>
+                <div class="d-flex justify-end ga-3 my-4">
+                  <v-btn
+                    variant="outlined"
+                    :disabled="busy"
+                    @mousedown.prevent @click="editing = false"
+                    >Cancel</v-btn
+                  >
+                  <v-btn :loading="busy" color="primary" @mousedown.prevent @click="save"
+                    >Save metadata</v-btn
+                  >
+                </div>
+              </template>
+              <template v-else>
+                <v-card
+                  id="details"
+                  variant="outlined"
+                  class="mb-6 details-card"
+                >
+                  <v-card-text class="pa-5">
+                    <v-row :no-gutters="$vuetify.display.smAndDown">
+                      <v-col cols="12" sm="6" class="dataset-info">
+                        <div v-bind="infoLabelAttr">Authors:</div>
+
+                        <div v-bind="infoValueAttr">
+                          <CdAuthorProfile
+                            v-for="(creator, index) in data.creator"
+                            :key="index"
+                            :creator="creator"
+                          />
+                          <span v-if="!data.creator?.length">—</span>
+                        </div>
+                        <template v-if="data.publisher?.name">
+                          <div v-bind="infoLabelAttr">Publisher:</div>
+                          <div v-bind="infoValueAttr">
+                            {{ data.publisher.name }}
+                          </div>
+                        </template>
+                        <template v-if="data.inLanguage">
+                          <div v-bind="infoLabelAttr">Language:</div>
+                          <div v-bind="infoValueAttr">
+                            {{ data.inLanguage }}
+                          </div>
+                        </template>
+                        <div v-bind="infoLabelAttr">Files:</div>
+                        <div v-bind="infoValueAttr">{{ fileCount ?? "—" }}</div>
+                      </v-col>
+                      <v-col cols="12" sm="6" class="dataset-info">
+                        <template
+                          v-for="(label, field) in {
+                            dateCreated: 'Created',
+                            dateModified: 'Last updated',
+                            datePublished: 'Published',
+                          }"
+                          :key="field"
+                        >
+                          <template v-if="data[field]">
+                            <div v-bind="infoLabelAttr">{{ label }}:</div>
+                            <div v-bind="infoValueAttr">
+                              {{ parseDate(data[field]) }}
+                            </div>
+                          </template>
+                        </template>
+                        <div v-bind="infoLabelAttr">Storage:</div>
+                        <div v-bind="infoValueAttr">
+                          {{ remote ? "HydroShare beta" : "Pilot MinIO" }}
+                        </div>
+                        <div v-bind="infoLabelAttr">Metadata:</div>
+                        <div v-bind="infoValueAttr">
+                          {{
+                            remote && !data.pilotRegistered
+                              ? "Preview"
+                              : "Pilot"
+                          }}
+                        </div>
+                      </v-col>
+                    </v-row>
+                  </v-card-text>
+                </v-card>
+
+                <div
+                  v-if="data.contributor?.length"
+                  id="contributors"
+                  class="mb-6 field"
+                >
+                  <div v-bind="headingAttr">Contributors</div>
+                  <div v-for="(person, i) in data.contributor" :key="i">
+                    {{ person.name }}
+                    <span v-if="person.affiliation?.name"
+                      >· {{ person.affiliation.name }}</span
+                    >
+                  </div>
+                </div>
+                <div
+                  v-if="data.description"
+                  class="mb-6 field"
+                  id="description"
+                >
+                  <div v-bind="headingAttr">Abstract</div>
+
+                  <p
+                    class="text-body-1 text-medium-emphasis"
+                    style="white-space: pre-line"
+                  >
+                    {{ data.description }}
+                  </p>
+                </div>
+              </template>
+              <div class="mb-6 field" id="content">
+                <div v-bind="headingAttr">Content</div>
+                <v-alert v-if="data.processing" type="info" variant="tonal">{{
+                  data.processing
+                }}</v-alert>
+                <div id="fileExplorer" class="my-4">
+                  <div class="d-flex align-center my-3 ga-3">
+                    <v-btn
+                      variant="outlined"
+                      size="small"
+                      prepend-icon="mdi-refresh"
+                      :disabled="busy"
+                      @click="refresh"
+                      >Refresh files</v-btn
+                    >
+                    <template v-if="remote === false && !editing">
+                      <v-btn
+                        color="primary"
+                        size="small"
+                        prepend-icon="mdi-upload"
+                        :disabled="busy"
+                        @click="picker?.click()"
+                        >Upload file</v-btn
+                      >
+                      <input hidden ref="picker" type="file" @change="upload" />
+                    </template>
+                  </div>
+                  <v-progress-linear v-if="busy" indeterminate />
+                  <v-alert v-if="fileError" type="warning">{{
+                    fileError
+                  }}</v-alert>
+                  <cz-file-explorer
+                    v-else-if="tree"
+                    :key="revision"
+                    :root-directory="tree"
+                    :is-read-only="true"
+                    :has-folders="true"
+                    :can-download-item="canDownload"
+                    @download="download"
+                  />
+                  <PilotFileMetadata :parts="data.hasPart" />
+                </div>
+              </div>
+              <div
+                v-if="!editing && data.funding && data.funding.length"
+                class="mb-6 field"
+                id="funding"
+              >
+                <div v-bind="headingAttr">Funding</div>
+                <p class="text-body-2 text-medium-emphasis mb-4">
+                  This resource was created using funding from the following
+                  sources:
+                </p>
+                <v-expansion-panels
+                  multiple
+                  elevation="1"
+                  :model-value="data.funding.map((_: any, i: number) => i)"
+                >
+                  <v-expansion-panel
+                    v-for="(funding, index) of data.funding"
+                    :key="index"
+                    :readonly="!(funding.description || funding.funder)"
+                  >
+                    <v-expansion-panel-title class="bg-grey-lighten-5">
+                      <div>
+                        <div class="text-body-2">{{ funding.name }}</div>
+
+                        <div
+                          v-if="funding.identifier"
+                          class="text-body-2 font-weight-light"
+                        >
+                          Award number: {{ funding.identifier }}
+                        </div>
+                      </div>
+
+                      <template
+                        v-slot:actions
+                        v-if="!(funding.description || !!funding.funder)"
+                        ><span></span
+                      ></template>
+                    </v-expansion-panel-title>
+                    <v-divider></v-divider>
+
+                    <v-expansion-panel-text
+                      v-if="funding.description || !!funding.funder"
+                    >
+                      <div
+                        class="pt-2 text-body-2 font-weight-light"
+                        v-if="funding.description"
+                      >
+                        {{ funding.description }}
+                      </div>
+                      <template v-if="!!funding.funder">
+                        <div class="d-flex align-center text-body-1 mt-4 mb-2">
+                          <v-icon class="mr-2"> mdi-domain </v-icon>
+                          <div class="text-body-2 text-medium-emphasis">
+                            Funding Organization:
+                          </div>
+                        </div>
+                        <div class="text-body-2">
+                          <div>
+                            {{ funding.funder.name }}
+                          </div>
+                          <div>{{ funding.funder.address }}</div>
+                          <a
+                            v-if="safeWeb(funding.funder.url)"
+                            rel="noreferrer"
+                            :href="funding.funder.url"
+                            >{{ funding.funder.url }}
+                          </a>
+                        </div>
+                      </template>
+                    </v-expansion-panel-text>
+                  </v-expansion-panel>
+                </v-expansion-panels>
+              </div>
+
+              <div
+                v-if="
+                  !editing && (data.relation?.length || data.subjectOf?.length)
+                "
+                class="mb-6 field"
+                id="related"
+              >
+                <div v-bind="headingAttr">Related Resources</div>
+                <v-card variant="outlined" border="grey thin">
+                  <v-table class="related-resources-table">
+                    <template v-slot:default>
+                      <tbody>
+                        <tr
+                          v-for="(r, i) in [
+                            ...(data.relation || []),
+                            ...(data.subjectOf || []),
+                          ]"
+                          :key="'relation-' + i"
+                        >
+                          <td class="relation-label">
+                            {{ r.name || "Related work" }}
+                          </td>
+                          <td class="relation-url">
+                            <div v-if="r.description">{{ r.description }}</div>
+                            <a
+                              v-if="safeWeb(r.url)"
+                              :href="r.url"
+                              rel="noreferrer"
+                              >{{ r.url }}</a
+                            >
+                            <span v-else>{{ r.url }}</span>
+                            <div
+                              v-for="(media, j) in r.associatedMedia || []"
+                              :key="j"
+                            >
+                              {{ media.name }} {{ media.description }}
+                              {{ media.contentUrl || media.url }}
+                            </div>
+                          </td>
+                        </tr>
+                        <tr
+                          v-for="(part, index) in data.hasPart?.filter(
+                            (p) => p.url,
+                          )"
+                          :key="`hp-${index}`"
+                        >
+                          <td class="relation-label">Has part</td>
+                          <td class="relation-url">
+                            <a
+                              v-if="safeWeb(part.url)"
+                              :href="part.url"
+                              rel="noreferrer"
+                              >{{ part.url }}</a
+                            >
+                          </td>
+                        </tr>
+
+                        <tr
+                          v-for="(part, index) in data.isPartOf?.filter(
+                            (p) => p.url,
+                          )"
+                          :key="`ipo-${index}`"
+                        >
+                          <td class="relation-label">Is part of</td>
+                          <td class="relation-url">
+                            <a
+                              v-if="safeWeb(part.url)"
+                              :href="part.url"
+                              rel="noreferrer"
+                              >{{ part.url }}</a
+                            >
+                          </td>
+                        </tr>
+                      </tbody>
+                    </template>
+                  </v-table>
+                </v-card>
+              </div>
+
+              <div v-if="!editing" id="additional" class="mb-6 field">
+                <div v-bind="headingAttr">Additional Metadata</div>
+                <v-table
+                  v-if="data.additionalProperty?.length"
+                  density="compact"
+                >
+                  <thead>
+                    <tr>
+                      <th>Key</th>
+                      <th>Value</th>
+                      <th>Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(prop, i) in data.additionalProperty" :key="i">
+                      <th scope="row">{{ prop.name }}</th>
+                      <td>{{ prop.value }}</td>
+                      <td>{{ prop.description }}</td>
+                    </tr>
+                  </tbody>
+                </v-table>
+                <p v-else>No additional metadata provided.</p>
+              </div>
+            </v-container>
+
+            <div
+              v-if="editing"
+              class="sidebar break-word"
+              @input.capture="recordInput"
+              :inert="busy"
+            >
+              <div>
+                <section
+                  v-for="group in sideGroups"
+                  :key="group.id"
+                  :id="group.id"
+                  class="mb-6"
+                >
+                  <div class="sidebar-heading">{{ group.label }}</div>
+                  <cz-form
+                    :model-value="project(group.keys)"
+                    :schema="group.schema"
+                    :uischema="group.layout"
+                    :config="formConfig"
+                    @update:model-value="updateFields(group.keys, $event)"
+                  />
+                </section>
+              </div>
+            </div>
+            <div v-else-if="hasSidebar" class="sidebar break-word">
+              <div>
+                <v-card
+                  v-if="data.keywords?.length"
+                  id="subject"
+                  variant="flat"
+                  class="mb-6"
+                >
+                  <v-card-title class="sidebar-heading pa-0">
+                    Subject Keywords
+                  </v-card-title>
+                  <div>
+                    <v-chip
+                      v-for="keyword of data.keywords"
+                      :key="keyword"
+                      size="small"
+                      style="margin: 0.15rem"
+                      variant="outlined"
+                      class="bg-grey-lighten-5"
+                      border="thin"
+                      >{{ keyword }}</v-chip
+                    >
+                  </div>
+                </v-card>
+
+                <div
+                  v-if="hasSpatialFeatures || data.spatialCoverage?.name"
+                  id="spatial"
+                  class="mb-6"
+                >
+                  <div class="sidebar-heading">Spatial Coverage</div>
+                  <v-card variant="outlined" border="grey thin">
+                    <v-card-text flat class="pa-0">
+                      <cd-spatial-coverage-map
+                        v-if="hasSpatialFeatures"
+                        :feature="data.spatialCoverage.geo"
+                      />
+                    </v-card-text>
+                    <div v-if="data.spatialCoverage.srs" class="pa-3">
+                      {{ data.spatialCoverage.srs.name }}
+                      {{ data.spatialCoverage.srs.code }}
+                    </div>
+                    <template v-if="data.spatialCoverage.name">
+                      <v-divider></v-divider>
+                      <div class="d-flex align-center ga-2 px-4 py-3">
+                        <v-icon size="16" color="primary"
+                          >mdi-map-marker</v-icon
+                        >
+                        <div>
+                          <div v-bind="infoValueAttr">
+                            {{ data.spatialCoverage.name }}
+                          </div>
+                          <div class="place-name-caption">Place/Area Name</div>
+                        </div>
+                      </div>
+                    </template>
+                    <v-divider></v-divider>
+                    <v-expansion-panels accordion flat>
+                      <v-expansion-panel>
+                        <v-expansion-panel-title color="text-overline">
+                          Extent
+                        </v-expansion-panel-title>
+                        <v-expansion-panel-text>
+                          <v-card-text v-if="spatialGeoType == 'GeoShape'">
+                            <v-row class="align-start">
+                              <v-col cols="12" class="dataset-info pa-0">
+                                <div v-bind="infoLabelAttr">
+                                  North Latitude:
+                                </div>
+                                <div v-bind="infoValueAttr" class="text-right">
+                                  {{ boxCoordinates.north }}°
+                                </div>
+                                <div v-bind="infoLabelAttr">
+                                  East Longitude:
+                                </div>
+                                <div v-bind="infoValueAttr" class="text-right">
+                                  {{ boxCoordinates.east }}°
+                                </div>
+                                <div v-bind="infoLabelAttr">
+                                  South Latitude:
+                                </div>
+                                <div v-bind="infoValueAttr" class="text-right">
+                                  {{ boxCoordinates.south }}°
+                                </div>
+                                <div v-bind="infoLabelAttr">
+                                  West Longitude:
+                                </div>
+                                <div v-bind="infoValueAttr" class="text-right">
+                                  {{ boxCoordinates.west }}°
+                                </div>
+                              </v-col>
+                            </v-row>
+                          </v-card-text>
+                          <v-card-text
+                            v-if="spatialGeoType == 'GeoCoordinates'"
+                          >
+                            <v-row class="align-start">
+                              <v-col cols="12" class="dataset-info">
+                                <div v-bind="infoLabelAttr">Latitude:</div>
+                                <div v-bind="infoValueAttr">
+                                  {{ data.spatialCoverage.geo.latitude }}°
+                                </div>
+                              </v-col>
+                              <v-col cols="12" class="dataset-info">
+                                <div v-bind="infoLabelAttr">Longitude:</div>
+                                <div v-bind="infoValueAttr">
+                                  {{ data.spatialCoverage.geo.longitude }}°
+                                </div>
+                              </v-col>
+                            </v-row>
+                          </v-card-text>
+                        </v-expansion-panel-text>
+                      </v-expansion-panel>
+                      <v-expansion-panel>
+                        <v-expansion-panel-title color="text-overline">
+                          Coordinate System
+                        </v-expansion-panel-title>
+                        <v-expansion-panel-text>
+                          <v-card-text class="dataset-info one-col pa-0">
+                            <div v-bind="infoLabelAttr">
+                              Coordinate System/Geographic Projection:
+                            </div>
+                            <div v-bind="infoValueAttr">WGS 84 EPSG:4326</div>
+                            <div v-bind="infoLabelAttr">Coordinate Units:</div>
+                            <div v-bind="infoValueAttr">Decimal degrees</div>
+                          </v-card-text>
+                        </v-expansion-panel-text>
+                      </v-expansion-panel>
+                    </v-expansion-panels>
+                  </v-card>
+                </div>
+
+                <div v-if="data.temporalCoverage" id="temporal" class="mb-6">
+                  <div class="sidebar-heading">Temporal Coverage</div>
+                  <v-card variant="outlined" border="grey thin">
+                    <v-card-text>
+                      <v-timeline align-top density="compact" line-color="info">
+                        <!-- Per the schema, startDate is required and endDate is
+                         optional (open-ended periods). Render each item
+                         conditionally so an ongoing period doesn't show a
+                         dangling End Date row. -->
+                        <v-timeline-item
+                          v-if="data.temporalCoverage.startDate"
+                          dot-color="primary"
+                          icon="mdi-calendar"
+                          fill-dot
+                        >
+                          <div>
+                            <strong>Start Date</strong>
+                            <div>
+                              {{ parseDate(data.temporalCoverage.startDate) }}
+                            </div>
+                          </div>
+                        </v-timeline-item>
+                        <v-timeline-item
+                          v-if="data.temporalCoverage.endDate"
+                          dot-color="orange-darken-2"
+                          icon="mdi-calendar"
+                          fill-dot
+                        >
+                          <div>
+                            <strong>End Date</strong>
+                            <div>
+                              {{ parseDate(data.temporalCoverage.endDate) }}
+                            </div>
+                          </div>
+                        </v-timeline-item>
+                      </v-timeline>
+                    </v-card-text>
+                  </v-card>
+                </div>
+                <v-card
+                  v-if="data.license"
+                  id="license"
+                  variant="flat"
+                  class="mb-6"
+                >
+                  <v-card-title class="sidebar-heading pa-0">
+                    License
+                  </v-card-title>
+                  <div class="text-body-2 text-medium-emphasis">
+                    <a
+                      v-if="safeWeb(data.license.url)"
+                      :href="data.license.url"
+                      target="_blank"
+                      rel="noopener"
+                      >{{ data.license.name }}</a
+                    >
+                    <template v-else>{{ data.license.name }}</template>
+                    <p v-if="data.license.description" class="mt-2">
+                      {{ data.license.description }}
+                    </p>
+                  </div>
+                </v-card>
+              </div>
+            </div>
+          </div>
         </template>
-      </div>
-      <v-progress-linear v-if="busy" indeterminate />
-      <v-alert v-if="fileError" type="warning">{{ fileError }}</v-alert>
-      <cz-file-explorer
-        v-else-if="tree"
-        :key="revision"
-        :root-directory="tree"
-        :is-read-only="true"
-        :has-folders="true"
-        :can-download-item="canDownload"
-        @download="download"
-      />
-      <PilotFileMetadata :parts="data.hasPart" />
-    </template>
-  </v-container>
+      </v-container>
+    </div>
+  </div>
 </template>
 <script setup lang="ts">
 import { ref, onMounted, computed } from "vue";
@@ -120,14 +727,35 @@ const order = [
   "temporalCoverage",
 ];
 // 6016 personOrOrgDetail, projected onto the current develop definitions.
-function detail(label:string,keys:string[]){
- return {type:"VerticalLayout",options:{label},elements:keys.map(k=>({type:"Control",scope:"#/properties/"+k}))}
+function detail(label: string, keys: string[]) {
+  return {
+    type: "VerticalLayout",
+    options: { label },
+    elements: keys.map((k) => ({
+      type: "Control",
+      scope: "#/properties/" + k,
+    })),
+  };
 }
-const people={elementLabelProp:["name"],childLabelProp:"name",showSortButtons:true,collapsed:true,
- detail:{type:"Control",scope:"#",options:{dropdown:true,flat:true,title:"Type",detail:{
-  0:detail("Person",["name","email","affiliation","identifier"]),
-  1:detail("Organization",["name","url","address"])
- }}}};
+const people = {
+  elementLabelProp: ["name"],
+  childLabelProp: "name",
+  showSortButtons: true,
+  collapsed: true,
+  detail: {
+    type: "Control",
+    scope: "#",
+    options: {
+      dropdown: true,
+      flat: true,
+      title: "Type",
+      detail: {
+        0: detail("Person", ["name", "email", "affiliation", "identifier"]),
+        1: detail("Organization", ["name", "url", "address"]),
+      },
+    },
+  },
+};
 function controls(keys: string[]) {
   return {
     type: "VerticalLayout",
@@ -135,15 +763,59 @@ function controls(keys: string[]) {
       type: "Control",
       scope: "#/properties/" + k,
       label: schema.value.properties[k].title || k,
-      options:["creator","contributor"].includes(k)?people:k==="description"?{multi:true}: {},
+      options: ["creator", "contributor"].includes(k)
+        ? people
+        : k === "description"
+          ? { multi: true }
+          : {},
     })),
   };
 }
 const fields = computed(() => order.filter((k) => schema.value?.properties[k]));
-const layout = computed(() => controls(fields.value));
-const extra = computed(() =>
-  controls(fields.value.slice(4).filter((k) => data.value[k] && data.value[k].length !== 0)),
-);
+// The published CZNet package provides CzForm, but not the local-only
+// CzFormComposed/CzField. Each form owns a disjoint projection of the draft.
+function section(id: string, label: string, ...keys: string[]) {
+  const properties = Object.fromEntries(
+    keys.map((k) => [k, schema.value.properties[k]]),
+  );
+  return {
+    id,
+    label,
+    keys,
+    layout: controls(keys),
+    schema: {
+      ...schema.value,
+      properties,
+      required: schema.value.required.filter((k: string) => keys.includes(k)),
+    },
+  };
+}
+const mainGroups = computed(() => [
+  section("people", "", "name", "creator", "contributor"),
+  section("description", "Abstract", "description"),
+  section("funding", "Funding", "funding"),
+  section("related", "Related Resources", "relation", "subjectOf"),
+  section("additional", "Additional Metadata", "additionalProperty"),
+]);
+const sideGroups = computed(() => [
+  section("subject", "Subject Keywords", "keywords"),
+  section("spatial", "Spatial Coverage", "spatialCoverage"),
+  section("temporal", "Temporal Coverage", "temporalCoverage"),
+  section("license", "License", "license"),
+]);
+function project(keys: string[]) {
+  return Object.fromEntries(
+    keys.filter((k) => k in draft.value).map((k) => [k, draft.value[k]]),
+  );
+}
+function updateFields(keys: string[], value: Record<string, unknown>) {
+  if (!editing.value || !value) return;
+  for (const k of keys) {
+    if (k in value) draft.value[k] = value[k];
+    else delete draft.value[k];
+  }
+}
+
 async function get(url: string) {
   const r = await fetch(url, { cache: "no-store" });
   if (r.status === 401) location.replace("/sign-in");
@@ -155,6 +827,7 @@ async function refresh() {
   try {
     const files = await get(api + "/files");
     remote.value = files.readOnly;
+    fileCount.value = files.names.length;
     let key = 1;
     const directory: any = { name: "Content", children: [], key: 0 };
     for (const path of files.names) {
@@ -162,18 +835,27 @@ async function refresh() {
       const name = segments.pop();
       let parent = directory;
       for (const folder of segments) {
-        let child = parent.children.find((c: any) => c.children && c.name === folder);
+        let child = parent.children.find(
+          (c: any) => c.children && c.name === folder,
+        );
         if (!child) {
           child = { name: folder, key: key++, children: [] };
           parent.children.push(child);
         }
         parent = child;
       }
-      parent.children.push({ key: key++, name, serverName: path, isUploaded: true, file: null });
+      parent.children.push({
+        key: key++,
+        name,
+        serverName: path,
+        isUploaded: true,
+        file: null,
+      });
     }
     tree.value = directory;
     revision.value++;
   } catch {
+    fileCount.value = null;
     tree.value = null;
     fileError.value = "Files unavailable. Check access and refresh files.";
   }
@@ -185,7 +867,10 @@ function download(items: any[]) {
   // CzFileExplorer rewrites path for display. Keep the original relative object key.
   for (const item of items.filter(canDownload)) {
     const link = document.createElement("a");
-    link.href = root + "data/contents/" + item.serverName.split("/").map(encodeURIComponent).join("/");
+    link.href =
+      root +
+      "data/contents/" +
+      item.serverName.split("/").map(encodeURIComponent).join("/");
     link.download = item.name;
     link.click();
   }
@@ -202,7 +887,11 @@ async function edit() {
       ? await r.json()
       : Object.fromEntries(
           fields.value
-            .filter((k) => data.value[k] != null && (!Array.isArray(data.value[k]) || data.value[k].length))
+            .filter(
+              (k) =>
+                data.value[k] != null &&
+                (!Array.isArray(data.value[k]) || data.value[k].length),
+            )
             .map((k) => [k, JSON.parse(JSON.stringify(data.value[k]))]),
         );
     editing.value = true;
@@ -212,7 +901,12 @@ async function edit() {
     busy.value = false;
   }
 }
-async function write(url: string, body: BodyInit, condition: string | null, ready: (row: any) => boolean) {
+async function write(
+  url: string,
+  body: BodyInit,
+  condition: string | null,
+  ready: (row: any) => boolean,
+) {
   busy.value = true;
   error.value = "";
   try {
@@ -243,7 +937,8 @@ async function write(url: string, body: BodyInit, condition: string | null, read
         return;
       }
     }
-    error.value = "Accepted. Processing is still pending. Reload to check the result.";
+    error.value =
+      "Accepted. Processing is still pending. Reload to check the result.";
   } catch {
     error.value = "Cannot confirm the result. Reload before retrying.";
   } finally {
@@ -258,30 +953,371 @@ async function save() {
   // CZNet 0.2.42 debounces string and multiline renderers for 300 ms.
   // Freeze the draft while the last pending control updates reach JSON Forms.
   busy.value = true;
-  await new Promise((resolve) => setTimeout(resolve, Math.max(0, 400 - (performance.now() - lastInput))));
+  await new Promise((resolve) =>
+    setTimeout(resolve, Math.max(0, 400 - (performance.now() - lastInput))),
+  );
 
   const body = JSON.stringify(draft.value);
   const saved = JSON.parse(body);
   return write(authored, body, tag, (row) =>
-    Object.keys(saved).every((k) => JSON.stringify(row[k]) === JSON.stringify(saved[k])),
+    Object.keys(saved).every(
+      (k) => JSON.stringify(row[k]) === JSON.stringify(saved[k]),
+    ),
   );
 }
 async function upload() {
   const file = picker.value?.files?.[0];
   if (!file || editing.value) return;
   picker.value!.value = "";
-  await write(root + "data/contents/" + encodeURIComponent(file.name), file, null, (row) =>
-    row.hasPart.some((p: any) => p.name === file.name),
+  await write(
+    root + "data/contents/" + encodeURIComponent(file.name),
+    file,
+    null,
+    (row) => row.hasPart.some((p: any) => p.name === file.name),
   );
 }
 onMounted(async () => {
   try {
     schema.value = await get("/api/schema");
     data.value = await get(api);
-    remote.value = data.value.pilotEditable === undefined ? undefined : true;
+    remote.value = data.value.pilotEditable !== undefined;
     await refresh();
   } catch {
-    error.value = "Resource unavailable. Check access or retry after processing.";
+    error.value =
+      "Resource unavailable. Check access or retry after processing.";
   }
 });
+
+import PilotToc from "./pilot-toc.vue";
+import CdSpatialCoverageMap from "../search-results/cd.spatial-coverage-map.vue";
+import { contentTypeLogos } from "@/constants";
+
+const fileCount = ref<number | null>(null);
+const tocItems = computed(() => {
+  const d = data.value;
+  const items = [
+    { text: "Overview", to: "#overview" },
+    { text: editing.value ? "Resource metadata" : "Details", to: "#details" },
+  ];
+  if (editing.value)
+    return [
+      ...items,
+      ...[...mainGroups.value.slice(1), ...sideGroups.value].map((g) => ({
+        text: g.label,
+        to: "#" + g.id,
+      })),
+      { text: "Content", to: "#content" },
+    ];
+  if (!editing.value && d.contributor?.length)
+    items.push({ text: "Contributors", to: "#contributors" });
+  if (!editing.value && d.description)
+    items.push({ text: "Abstract", to: "#description" });
+  items.push({ text: "Content", to: "#content" });
+  if (!editing.value) {
+    if (d.funding?.length) items.push({ text: "Funding", to: "#funding" });
+    if (d.relation?.length || d.subjectOf?.length)
+      items.push({ text: "Related Resources", to: "#related" });
+    items.push({ text: "Additional Metadata", to: "#additional" });
+    if (d.keywords?.length)
+      items.push({ text: "Subject Keywords", to: "#subject" });
+    if (hasSpatialFeatures.value || d.spatialCoverage?.name)
+      items.push({ text: "Spatial Coverage", to: "#spatial" });
+    if (d.temporalCoverage)
+      items.push({ text: "Temporal Coverage", to: "#temporal" });
+    if (d.license) items.push({ text: "License", to: "#license" });
+  }
+  return items;
+});
+function scrollToSection(hash: string) {
+  if (hash) document.querySelector(hash)?.scrollIntoView();
+}
+const spatialGeoType = computed(
+  () =>
+    data.value?.spatialCoverage?.geo?.["@type"] ||
+    data.value?.spatialCoverage?.geo?.type,
+);
+const hasSpatialFeatures = computed(() =>
+  ["GeoCoordinates", "GeoShape"].includes(spatialGeoType.value),
+);
+const hasSidebar = computed(
+  () =>
+    data.value.keywords?.length ||
+    data.value.spatialCoverage ||
+    data.value.temporalCoverage ||
+    data.value.license,
+);
+const boxCoordinates = computed(() => {
+  const extents = data.value.spatialCoverage.geo.box
+    .trim()
+    .split(" ")
+    .map((n: string) => +n);
+  return {
+    north: extents[0],
+    east: extents[1],
+    south: extents[2],
+    west: extents[3],
+  };
+});
+const safeWeb = (value: unknown) =>
+  typeof value === "string" && /^https?:\/\//i.test(value);
+const infoLabelAttr = {
+  class:
+    "text-caption text-uppercase text-medium-emphasis font-weight-medium dataset-info__label",
+};
+const infoValueAttr = {
+  class: "text-body-2 dataset-info__value",
+};
+const headingAttr = {
+  class: "section-heading text-subtitle-1 font-weight-bold text-uppercase mb-3",
+};
+function getStatusColor(status?: string | null): string {
+  switch ((status || "").toLowerCase()) {
+    case "private":
+      return "#d9534f";
+    case "discoverable":
+      return "#f0ad4e";
+    case "public":
+      return "#5cb85c";
+    case "published":
+      return "#4bb5c1";
+    default:
+      return "grey-darken-1";
+  }
+}
+
+/**
+ * Long-form date for display, e.g. "July 23, 2026".
+ *
+ * Returns "" for a missing value and echoes the raw string for an
+ * unparseable one. The landing page's previous copy did neither, so an
+ * absent `dateCreated` rendered the literal text "Invalid Date".
+ */
+function parseDate(value?: string | null): string {
+  if (!value) return "";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString("default", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 </script>
+<style lang="scss" scoped>
+.details-card {
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+.resource-type-icon {
+  height: 32px;
+  width: 32px;
+}
+
+.cc-badge {
+  height: 32px;
+  width: auto;
+  display: block;
+}
+
+.section-heading {
+  color: rgb(var(--v-theme-accent));
+  letter-spacing: 0.05em;
+  padding-bottom: 0.4rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 2px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+// Sidebar section titles — identical treatment to the edit page's, so the
+// two views read as modes of each other rather than separate designs.
+.sidebar-heading {
+  color: rgb(var(--v-theme-accent));
+  letter-spacing: 0.05em;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.375rem;
+  text-transform: uppercase;
+}
+
+.single-col-layout {
+  gap: 1.5rem;
+
+  @media (max-width: 1279px) {
+    gap: 0;
+
+    > .page-content,
+    > .sidebar,
+    > .sidebar > div {
+      display: contents;
+    }
+
+    #details,
+    #contributors {
+      order: 1;
+    }
+    #description {
+      order: 2;
+    }
+    #subject {
+      order: 3;
+    }
+    #spatial {
+      order: 4;
+    }
+    #temporal {
+      order: 5;
+    }
+    #content {
+      order: 6;
+    }
+    #related {
+      order: 8;
+    }
+    #additional {
+      order: 9;
+    }
+    #funding {
+      order: 9;
+    }
+    #citation {
+      order: 10;
+    }
+    #license {
+      order: 11;
+    }
+  }
+}
+
+.sidebar {
+  flex-basis: 22rem;
+  flex-shrink: 0;
+  min-width: 0;
+
+  @media (max-width: 1279px) {
+    flex-basis: auto;
+    width: 100%;
+  }
+}
+
+.mobile-toc {
+  background: rgb(var(--v-theme-surface));
+
+  // The desktop TOC (toc.vue) hides itself below 1100px via its own media
+  // query. Show this mobile select only in that same range so the two never
+  // overlap.
+  @media (min-width: 1100px) {
+    display: none !important;
+  }
+}
+
+.page-content {
+  flex-grow: 1;
+  max-width: 100%;
+  min-width: 0;
+
+  // Below the desktop column threshold the details grid collapses to a
+  // single column. Keep a small row-gap so stacked label/value pairs don't
+  // run together, but leave column-gap at 0 since there's only one column.
+  &.is-sm {
+    .dataset-info {
+      grid-template-columns: 1fr;
+      column-gap: 0;
+      row-gap: 0.25rem;
+    }
+
+    .dataset-info__label {
+      // Tighten the gap between a label and its value when stacked, while
+      // still giving room above to separate from the previous pair.
+      margin-top: 0.5rem;
+    }
+
+    .dataset-info__label:first-child {
+      margin-top: 0;
+    }
+  }
+}
+
+:deep(.map-container) {
+  height: 15rem;
+}
+
+.dataset-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 1.5rem;
+  row-gap: 0.5rem;
+  justify-content: start;
+  align-items: baseline;
+  align-content: baseline;
+
+  &.one-col {
+    grid-template-columns: 1fr;
+    row-gap: 0.25rem;
+  }
+}
+
+// Visual separator under each label so the eye can pick out the "this is a
+// field name" rows from the values without relying on color alone.
+.dataset-info__label {
+  letter-spacing: 0.05em;
+  line-height: 1.4;
+}
+
+.place-name-caption {
+  font-size: 0.6875rem;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.dataset-info__value {
+  line-height: 1.4;
+}
+
+:deep(#fileExplorer .v-sheet) {
+  background-color: #f6f6f6 !important;
+}
+
+// Related Resources table: long URLs were overflowing and forcing a
+// horizontal scrollbar on the table. Wrap long URLs at any character so the
+// URL column fits; keep the relation label ("Has part", "Is part of",
+// "Subject of") on one line so it stays readable.
+.related-resources-table {
+  :deep(.relation-label) {
+    white-space: nowrap;
+    padding-right: 1.5rem !important;
+  }
+
+  :deep(.relation-url),
+  :deep(.relation-url a) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+.app-shell {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.5rem;
+}
+
+// Tighten the TOC ↔ content gap on smaller laptops so the saved space goes to
+// the content area, not the gutter.
+@media (max-width: 1439px) {
+  .app-shell {
+    gap: 1rem;
+  }
+}
+
+.app-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.app-content {
+  overflow-wrap: anywhere;
+}
+:deep(.map-container) {
+  min-width: 0;
+}
+</style>

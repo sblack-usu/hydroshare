@@ -7,6 +7,7 @@
 <script lang="ts">
 import { Component, Vue, Prop, Ref, toNative } from "vue-facing-decorator";
 import L from "leaflet";
+import { offlineGrid } from "../../offline-grid.js";
 import "leaflet.fullscreen";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
@@ -61,6 +62,13 @@ class CdSpatialCoverageMap extends Vue {
       },
     });
 
+    if (import.meta.env.VITE_LOCAL_ZONES === "1") {
+      offlineGrid(L, this.coverageMap);
+      this.coverageMap.addLayer(this.leafletMarkers);
+      this.coverageMap.setView([30, 0], 1);
+      L.control.zoom({ position: "bottomright" }).addTo(this.coverageMap);
+      return;
+    }
     const streets = L.tileLayer(
       "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
       {

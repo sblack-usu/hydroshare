@@ -24,6 +24,7 @@ declare module 'vue' {
     PilotAccount: typeof import('./components/landing-page/pilot-account.vue')['default']
     PilotFileMetadata: typeof import('./components/landing-page/pilot-file-metadata.vue')['default']
     PilotResource: typeof import('./components/landing-page/pilot-resource.vue')['default']
+    PilotToc: typeof import('./components/landing-page/pilot-toc.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
   }

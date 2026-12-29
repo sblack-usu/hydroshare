@@ -16,6 +16,8 @@ const lightTheme: ThemeDefinition = {
     primary: "#1976d2",
     surface: "FFF",
     navbar: "#cfd8dc",
+    accent: "#4bb5c1",
+    "accent-darken-1": "#2a7c87",
     // secondary: colors.blueGrey,
     // accent: colors.blue,
     // error: colors.red.accent3,
