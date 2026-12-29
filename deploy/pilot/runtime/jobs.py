@@ -27,7 +27,7 @@ def binding(bucket, key):
     zone = resources[rid]
     if not (
         (bucket == META and name == ".hsmetadata/user_metadata.json")
-        or (bucket == zones[zone]["bucket_name"] and name.startswith("data/contents/"))
+        or (zone != "overlay" and bucket == zones[zone]["bucket_name"] and name.startswith("data/contents/"))
     ):
         raise ValueError("invalid zone or prefix")
     return zone, rid
@@ -78,6 +78,7 @@ def extract(bucket, object_path, **event):
         if part.get("sha256") != checksum:
             part = _build_media_object(bucket, object_path, len(data), checksum, zone)
             part.pop("contentUrl", None)
+            part["name"] = object_path.split("/data/contents/", 1)[1]
             if object_path.lower().endswith((".tif", ".tiff")):
                 import rasterio
 
@@ -113,10 +114,10 @@ def sync(rid):
         "name": zone + " fixture",
         "description": "",
         "keywords": [],
-        **authored,
         "hasPart": parts,
         "creator": [{"name": zone}],
         "contributor": [],
+        **authored,
         "identifier": [route],
         "url": route,
         "creativeWorkStatus": {"name": "Private"},

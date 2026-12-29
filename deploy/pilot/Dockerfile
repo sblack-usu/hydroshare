@@ -8,6 +8,6 @@ COPY --from=frontend index.html vite.config.ts tsconfig.json env.d.ts ./
 RUN VITE_APP_NAME=HydroShare VITE_LOCAL_ZONES=1 VITE_APP_BASE=/ VITE_APP_API_URL=/hsapi/discovery-atlas npm run build
 
 FROM python:3.12-slim
-RUN pip install --no-cache-dir fastapi==0.115.14 uvicorn==0.34.3 pymongo==4.13.2 boto3==1.38.46
+RUN pip install --no-cache-dir fastapi==0.115.14 uvicorn==0.34.3 pymongo==4.13.2 boto3==1.38.46 requests==2.32.5
 WORKDIR /pilot
 COPY --from=vue /frontend/dist /vue

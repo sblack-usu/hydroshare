@@ -22,11 +22,8 @@ def delegation():
 def verify(payload: dict):
     info = payload["auth_info"]
     key = info["access_key"]
-    remote = delegation()
     if key in resources.values():
         password = secret(key)
-    elif key == remote.get("access") and key.split(":")[0] not in zones:
-        password = remote["secret"]
     else:
         return {"allow": False}
     date = datetime.strptime(payload["headers"]["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
@@ -44,18 +41,16 @@ def authorize(payload: dict):
     read = action in ("s3:GetObject", "s3:HeadObject")
     contents = name.startswith("data/contents/")
     if resources.get(rid) == user:
-        data = check["bucket"] == zones[user]["bucket_name"] and contents
+        if user == "overlay" and contents:
+            bound = delegation()
+            return {
+                "result": {
+                    "allow": read
+                    and bound.get("resource") == rid
+                    and check["bucket"] == zones["beta"]["bucket_name"]
+                }
+            }
+        data = user != "overlay" and check["bucket"] == zones[user]["bucket_name"] and contents
         author = check["bucket"] == META and name == ".hsmetadata/user_metadata.json"
         return {"result": {"allow": (data or author) and (read or action == "s3:PutObject")}}
-    remote = delegation()
-    return {
-        "result": {
-            "allow": bool(remote)
-            and user not in zones
-            and read
-            and contents
-            and rid == remote["resource"]
-            and user == remote["access"].split(":")[0]
-            and check["bucket"] == zones["beta"]["bucket_name"]
-        }
-    }
+    return {"result": {"allow": False}}

@@ -3,18 +3,15 @@
 import hashlib
 import re
 from fastapi import Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+import json
+from jsonschema import Draft7Validator
+from schema import schema
 from settings import configure, META
 
 configure(remote=True)
 from api.main import app  # noqa: E402 - proxy consumes S3_ZONE_CONFIG on import
 
-
-class Authored(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=300)
-    description: str = Field(default="", max_length=8000)
-    keywords: list[str] = Field(default_factory=list, max_length=50)
+validator = Draft7Validator(schema)
 
 
 def error(status, code):
@@ -53,7 +50,10 @@ async def restrict(request, call_next):
             return error(412, "PreconditionFailed")
         if authored:
             try:
-                Authored.model_validate_json(body)
-            except ValidationError:
+                value = json.loads(body.decode("utf8"))
+                json.dumps(value, allow_nan=False)
+                if not validator.is_valid(value):
+                    return error(400, "InvalidArgument")
+            except (ValueError, RecursionError):
                 return error(400, "InvalidArgument")
     return await call_next(request)

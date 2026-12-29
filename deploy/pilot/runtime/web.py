@@ -1,23 +1,36 @@
-"""Read-only Vue host and small adapter for the existing Discover wire format."""
+"""Vue host and small adapter for the existing Discover wire format."""
 
 from secrets import compare_digest
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from settings import resources, secret
+from settings import resources, secret, beta_rid
+import beta_access
+from storage import routes
 
 db = MongoClient("mongodb://atlas:27017/?directConnection=true", serverSelectionTimeoutMS=3000).pilot
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
-def owner(credentials=Depends(HTTPBasic())):
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+def owner(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
+    if beta_rid:
+        beta_access.check(request)
+        return "overlay"
+    if not credentials:
+        raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
     name = credentials.username
-    if name not in resources.values() or not compare_digest(
-        credentials.password.encode(), secret(name).encode()
+    if (
+        name == "overlay"
+        or name not in resources.values()
+        or not compare_digest(credentials.password.encode(), secret(name).encode())
     ):
         raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
     return name
@@ -26,6 +39,7 @@ def owner(credentials=Depends(HTTPBasic())):
 @app.middleware("http")
 async def privacy(request, call_next):
     response = await call_next(request)
+    response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self' data: blob:; script-src 'self' 'unsafe-eval'; "
@@ -41,10 +55,19 @@ def vue(user=Depends(owner)):
 
 
 @app.get("/api/resources/{rid}")
-def resource(rid: str, user=Depends(owner)):
+def resource(rid: str, request: Request, user=Depends(owner)):
     if resources.get(rid) != user:
         raise HTTPException(404)
     row = db.discovery.find_one({"_id": rid, "zone": user})
+    if not row and user == "overlay":
+        record = request.state.beta[2]
+        return {
+            "name": record.get("resource_title") or record.get("title") or "Beta resource",
+            "creativeWorkStatus": {"name": "Private"},
+            "creator": [],
+            "hasPart": [],
+            "keywords": [],
+        }
     if not row:
         raise HTTPException(404)
     return row["document"][0]
@@ -52,7 +75,11 @@ def resource(rid: str, user=Depends(owner)):
 
 @app.get("/hsapi/discovery-atlas/content-types")
 def types(user=Depends(owner)):
-    return db.discovery.distinct("content_types", {"zone": user})
+    return db.discovery.distinct("content_types", scope_for(user))
+
+
+def scope_for(user):
+    return {"zone": user, "_id": {"$in": [rid for rid, owner in resources.items() if owner == user]}}
 
 
 @app.get("/hsapi/discovery-atlas/{operation}")
@@ -70,7 +97,7 @@ def discover(
     if not 1 <= pageSize <= 100 or pageNumber < 1 or len(term) > 256:
         raise HTTPException(400)
     offset = int(paginationToken) if paginationToken.isdecimal() else (pageNumber - 1) * pageSize
-    scope = {"zone": user, "_id": {"$in": [rid for rid, owner in resources.items() if owner == user]}}
+    scope = scope_for(user)
     for name, field in (
         ("keyword", "keywords"),
         ("contentType", "content_types"),
@@ -103,4 +130,6 @@ def discover(
     ]
 
 
+app.include_router(beta_access.router)
+app.include_router(routes(owner, db))
 app.mount("/", StaticFiles(directory="/vue"))

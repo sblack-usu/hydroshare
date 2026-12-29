@@ -104,3 +104,16 @@ doc = fetch(resource, "river")
 assert len(doc["hasPart"]) == 1
 assert doc["hasPart"][0]["subjectOf"]["additionalType"] == "GeographicRaster"
 print("PASS anonymous denial, conditional edit, stale rejection, canonical raster and scoped Atlas search")
+
+obj = base + "/s3/" + rid + "/.hsmetadata/user_metadata.json"
+foreign = ("ciroh", secret("ciroh"))
+owner = ("river", secret("river"))
+assert http.get(obj, auth=foreign, timeout=5).status_code == 404
+assert http.get(resource + "/files", auth=foreign, timeout=5).status_code == 404
+headers = {"Origin": base, "X-Pilot-Write": "1", "If-None-Match": "*"}
+assert http.put(obj, auth=foreign, data=body, headers=headers, timeout=5).status_code == 404
+assert http.put(obj, auth=owner, data=body, headers=headers, timeout=5).status_code == 412
+assert http.put(obj, auth=owner, data=body, timeout=5).status_code == 403
+assert http.get(obj, auth=owner, timeout=5).content == body
+assert "hasPart" not in fetch(base + "/api/schema", "river")["properties"]
+print("PASS browser identity boundary, conflict, missing origin and schema projection")
