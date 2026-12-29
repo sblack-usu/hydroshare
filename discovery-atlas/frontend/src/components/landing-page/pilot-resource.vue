@@ -3,8 +3,16 @@
     <PilotToc v-if="data" :items="tocItems" />
     <div class="app-content">
       <v-container :fluid="$vuetify.display.mdAndDown">
-        <v-alert v-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
-        <v-skeleton-loader v-if="!data && !error" type="card" />
+        <v-alert v-if="accessRequired" type="info" class="mb-4">
+          <template v-if="signedOut">
+            Sign in with an account that has access to this resource.
+            <v-btn class="ma-2" variant="outlined" @click="signIn">Sign in to view</v-btn>
+          </template>
+          <template v-else>This resource does not exist or your account does not have access.</template>
+          <router-link to="/">Return to Discover</router-link>
+        </v-alert>
+        <v-alert v-else-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
+        <v-skeleton-loader v-if="!data && !error && !accessRequired" type="card" />
         <template v-if="data">
           <div id="overview" class="resource-header mb-6">
             <h1 class="text-h5 font-weight-bold flex-grow-1 ma-0 mb-2">
@@ -969,6 +977,11 @@ async function upload() {
     (row) => row.hasPart.some((p: any) => p.name === file.name),
   );
 }
+const accessRequired = ref(false)
+const signedOut = ref(false)
+async function signIn() {
+  if ((await fetch("/signin")).ok) location.reload()
+}
 async function loadRecord(){
   const row=await get(api+"/metadata")
   row.pilotEditable=["owner","edit"].includes(role.value)&&row.creativeWorkStatus!=="Published"
@@ -987,6 +1000,11 @@ onMounted(async () => {
   try {
     schema.value = await get("/api/schema");
     role.value=(await get("/hsapi2/resource/"+rid+"/permission/json/")).permission
+    if (role.value === "none") {
+      signedOut.value = !(await get("/api/session")).signedIn
+      accessRequired.value = true
+      return
+    }
     for(let i=0;i<15;i++){
       try{data.value=await loadRecord();break}catch{await new Promise(r=>setTimeout(r,400))}
     }
