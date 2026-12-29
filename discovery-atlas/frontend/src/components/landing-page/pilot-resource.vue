@@ -278,7 +278,7 @@
                     :can-download-item="canDownload"
                     @download="download"
                   />
-                  <PilotFileMetadata :parts="data.hasPart" :api="api" :status="data.creativeWorkStatus.name" />
+                  <PilotFileMetadata :editable="data.pilotEditable && !editing" :generation="data['hs:generation']" @merged="refresh" :parts="data.hasPart" :api="api" :status="data.creativeWorkStatus.name" />
                 </div>
               </div>
               <div
@@ -690,6 +690,7 @@ import { ref, onMounted, computed } from "vue";
 import { useRoute } from "vue-router";
 import { CzForm, CzFileExplorer } from "@cznethub/cznet-vue-core";
 import CdAuthorProfile from "./cd.author-profile.vue";
+import isEqual from "lodash.isequal";
 import SaveButton from "./cd.save-button.vue";
 import PilotFileMetadata from "./pilot-file-metadata.vue";
 
@@ -976,7 +977,7 @@ async function save() {
   const saved = JSON.parse(body);
   return write(authored, body, tag, (row) =>
     Object.keys(saved).every(
-      (k) => JSON.stringify(row[k]) === JSON.stringify(saved[k]),
+      (k) => isEqual(row[k], saved[k]),
     ),
   );
 }

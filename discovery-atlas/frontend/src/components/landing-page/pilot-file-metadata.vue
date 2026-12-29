@@ -17,6 +17,7 @@
           </div>
         </dl>
         <template v-if="file.subjectOf?.variableMeasured?.length">
+          <RasterOverrides :api="api" :file="file" :editable="editable" :generation="generation" @merged="$emit('merged')"/>
           <h4>Raster bands</h4>
           <v-table density="compact">
             <thead><tr><th>Band</th><th>Data type</th><th>Dimensions</th></tr></thead>
@@ -39,7 +40,7 @@
           <code>{{ file.sha256 }}</code>
         </template>
         <details v-if="file.subjectOf?.['@type'] === 'ScientificDataset'" class="raw">
-          <summary>View extracted JSON-LD</summary>
+          <summary>View merged raster JSON-LD</summary>
           <pre>{{ JSON.stringify(file.subjectOf, null, 2) }}</pre>
         </details>
       </div>
@@ -50,8 +51,10 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import RasterOverrides from "./raster-overrides.vue";
 import FileUrlDialog from "./cd.file-url-dialog.vue";
-const props = defineProps<{ parts: any[]; api: string; status: string }>();
+const props = defineProps<{ parts: any[]; api: string; status: string; editable:boolean; generation?:string }>();
+defineEmits(["merged"]);
 const dialog = ref(false);
 const url = ref("");
 function showUrl(name: string) {

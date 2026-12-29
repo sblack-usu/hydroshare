@@ -48,6 +48,7 @@ async def post_s3_event(
     username: str,
     user_id: int,
     file_size: int = 0,
+    content_sha256: str = "",
     *,
     zone: str,
     limiter: MutationEventLimiter,
@@ -68,6 +69,8 @@ async def post_s3_event(
         "zone": (zone or "").strip(),
     }
 
+    if content_sha256:
+        payload["content_sha256"] = content_sha256
     if not payload["zone"]:
         logger.warning(
             "Unable to resolve zone for bucket=%s object=%s; sending event with empty zone",
@@ -163,6 +166,8 @@ async def notify_s3_operation(
             post_s3_event(
                 action=action, bucket=bucket, object_path=object_path,
                 username=username, user_id=user_id, file_size=file_size, zone=zone,
+                **({"content_sha256": request.headers["x-amz-content-sha256"]}
+                   if "x-amz-content-sha256" in request.headers else {}),
                 limiter=request.app.state.mutation_event_limiter,
             )
         )

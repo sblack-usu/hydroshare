@@ -1,3 +1,4 @@
+from file_schema import RasterEdits, scope, sidecar, detail_key
 import fastjsonschema
 import json
 import doi
@@ -103,7 +104,7 @@ def storage(user, pk, key, body=None, match=None):
         ),
     )
     target = dict(
-        Bucket=META if key in (AUTHORED, CANONICAL) else DATA, Key=pk + "/" + key
+        Bucket=DATA if key.startswith("data/contents/") else META, Key=pk + "/" + key
     )
     try:
         if body is None:
@@ -114,7 +115,12 @@ def storage(user, pk, key, body=None, match=None):
                 media_type={
                     AUTHORED: "application/json",
                     CANONICAL: "application/ld+json",
-                }.get(key, "application/octet-stream"),
+                }.get(
+                    key,
+                    "application/json"
+                    if key.startswith(".hsmetadata/")
+                    else "application/octet-stream",
+                ),
             )
         condition = {"IfMatch": match} if match else {"IfNoneMatch": "*"}
         result = client.put_object(**target, Body=body, **condition)
@@ -251,6 +257,68 @@ def file_key(name):
     if not re.fullmatch(r"[\w-][\w. -]*", name):
         raise HTTPException(400, "Use a simple filename")
     return "data/contents/" + name
+
+
+FILE_EDIT = "/api/resources/{pk}/files/{name}/authored"
+
+
+def raster_key(pk, name, user):
+    file_key(name)
+    if "GeoTIFF" not in ENABLED:
+        raise HTTPException(404, "GeoTIFF disabled")
+    doc = json.loads(storage(user, pk, CANONICAL).body)
+    if not any(p["name"] == name and "subjectOf" in p for p in doc["hasPart"]):
+        raise HTTPException(404, "No extracted GeoTIFF")
+    return sidecar(scope(name))
+
+
+@app.get("/api/schema/geotiff")
+def file_schema():
+    if "GeoTIFF" not in ENABLED:
+        raise HTTPException(404)
+    return RasterEdits.model_json_schema()
+
+
+@app.get(FILE_EDIT, response_model=RasterEdits, responses={200: ETAG})
+def read_edits(pk: str, name: str, user=Depends(current)):
+    """Read a file's authored overrides and ETag. NoSuchKey means no overrides yet."""
+    return storage(user, pk, raster_key(pk, name, user))
+
+
+@app.put(
+    FILE_EDIT,
+    status_code=202,
+    responses={202: ETAG, 412: {"description": "Reload stale overrides"}},
+)
+def write_edits(
+    pk: str,
+    name: str,
+    metadata: RasterEdits,
+    if_match: str | None = Header(None, pattern='^"[0-9a-f]{32}"$'),
+    if_none_match: str | None = Header(None, pattern=r"^\*$"),
+    user=Depends(current),
+):
+    """Create with If-None-Match * or replace with If-Match. Omit a field to inherit it again.
+
+    Only descriptive values can be written. The S3 event triggers an asynchronous generation.
+    """
+    if bool(if_match) == bool(if_none_match):
+        raise HTTPException(428, "Use exactly one conditional header")
+    return storage(
+        user,
+        pk,
+        raster_key(pk, name, user),
+        metadata.model_dump_json(exclude_unset=True).encode(),
+        if_match,
+    )
+
+
+@app.get("/api/resources/{pk}/generations/{generation}")
+def manifest(pk: str, generation: str, user=Depends(current)):
+    """Protected immutable generation detail. The S3 proxy checks current editor or owner access."""
+    if not re.fullmatch(RID, generation):
+        raise HTTPException(404)
+    return storage(user, pk, detail_key(generation))
 
 
 @app.put("/api/resources/{pk}/files/{name}", status_code=202)
@@ -499,6 +567,23 @@ def publish(pk: str, user=Depends(member)):
         try:
             doc = json.loads(storage(user, pk, CANONICAL).body)
             authored = json.loads(storage(user, pk, AUTHORED).body)
+            rasters = [p for p in doc.get("hasPart", []) if p.get("subjectOf")]
+            if rasters:
+                inputs = {}
+                if doc.get("hs:generation"):
+                    key = detail_key(doc["hs:generation"])
+                    inputs = json.loads(storage(user, pk, key).body)["inputs"]
+                for part in rasters:
+                    token = scope(part["name"])
+                    expected = inputs.get(token + ":user", {}).get("etag")
+                    try:
+                        actual = storage(user, pk, sidecar(token)).headers["etag"]
+                    except HTTPException as exc:
+                        if exc.status_code != 404:
+                            raise
+                        actual = None
+                    if actual != expected:
+                        raise HTTPException(409, "Wait for file metadata merge")
             if {k: doc[k] for k in schema["properties"] if k in doc} != authored:
                 raise HTTPException(409, "Wait for canonical metadata")
         except Exception:

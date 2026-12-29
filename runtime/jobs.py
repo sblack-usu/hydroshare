@@ -1,5 +1,7 @@
 from hs_extract.hsextract.utils.s3 import _build_media_object
 import hashlib
+from file_schema import is_sidecar
+from generations import Generation
 from datetime import datetime, timezone
 from uuid import UUID
 import json
@@ -39,10 +41,6 @@ def put(key, value):
     )
 
 
-def read(key):
-    return json.loads(s3.get_object(Bucket=META, Key=key)["Body"].read())
-
-
 def raster(data):
     import rasterio
     from hs_extract.standalone_raster import encode_raster_dataset
@@ -55,9 +53,22 @@ def raster(data):
         with rasterio.io.MemoryFile(data) as mem, mem.open(driver="GTiff") as src:
             if src.width * src.height * src.count > 8000000 or src.count > 32:
                 raise ValueError("Raster exceeds demo limits")
-            return encode_raster_dataset(src).model_dump(
+            dataset = encode_raster_dataset(src).model_dump(
                 mode="json", by_alias=True, exclude_none=True
             )
+            band = dataset["variableMeasured"][0]
+            if src.descriptions[0]:
+                band["name"] = src.descriptions[0]
+            if src.units[0]:
+                band["unit"] = src.units[0]
+            tags = src.tags()
+            if tags.get("TIFFTAG_IMAGEDESCRIPTION"):
+                dataset["description"] = tags["TIFFTAG_IMAGEDESCRIPTION"]
+            if tags.get("KEYWORDS"):
+                dataset["keywords"] = [
+                    x.strip() for x in tags["KEYWORDS"].split(",") if x.strip()
+                ]
+            return dataset
 
 
 @app.task(name="hs_extract.tasks.extract_metadata", **retry)
@@ -89,8 +100,21 @@ def extract(bucket, object_path, **event):
             rid + "/extracted/" + hashlib.sha256(name.encode()).hexdigest() + ".json",
             part,
         )
-    elif bucket != META or name != ".hsmetadata/user_metadata.json":
+    elif bucket != META or (
+        name != ".hsmetadata/user_metadata.json" and not is_sidecar(name)
+    ):
         raise ValueError("Unsupported input")
+    if event.get("content_sha256") and event.get("user_id"):
+        fingerprint = hashlib.sha256(
+            (name + "$" + event["content_sha256"]).encode()
+        ).hexdigest()
+        put(
+            rid + "/.hsmetadata/receipts/" + fingerprint + ".json",
+            {
+                "user_id": event["user_id"],
+                "observed": datetime.now(timezone.utc).isoformat(),
+            },
+        )
     sync.delay(rid)
 
 
@@ -99,19 +123,17 @@ def sync(rid):
     response = requests.get("http://auth:8001/state/" + rid, timeout=5)
     response.raise_for_status()
     state = response.json()
-    authored = read(rid + "/.hsmetadata/user_metadata.json")
+    now = datetime.now(timezone.utc).isoformat()
+    generation = Generation(s3, rid, now)
+    authored = dict(generation.resource)
     parts = [
-        read(row["Key"])
+        generation.file(row["Key"][len(rid) + 1 :])
         for page in s3.get_paginator("list_objects_v2").paginate(
             Bucket=META, Prefix=rid + "/extracted/"
         )
         for row in page.get("Contents", [])
     ]
-    if "GeoTIFF" not in ENABLED:
-        for part in parts:
-            part.pop("subjectOf", None)
-    previous = catalog.find_one({"_id": rid}, {"dateCreated": 1, "datePublished": 1})
-    now = datetime.now(timezone.utc).isoformat()
+    previous = generation.previous
     if isinstance(authored.get("creator"), str):
         authored["creator"] = [{"name": authored["creator"], "@type": "Person"}]
     doc = {
@@ -130,7 +152,28 @@ def sync(rid):
         **authored,
         "creativeWorkStatus": "Published" if state["published"] else "Private",
     }
-    put(rid + "/.hsjsonld/dataset_metadata.json", doc)
+    latest = requests.get("http://auth:8001/state/" + rid, timeout=5)
+    latest.raise_for_status()
+    if state != latest.json():
+        raise ValueError("Lifecycle changed")
+    generation.promote(doc)
+    # Keep protected provenance and its summary out of the existing Discover projection.
+    doc = {k: v for k, v in doc.items() if not k.startswith(("hs:", "prov:"))}
+    doc["hasPart"] = [
+        {
+            "name": p["name"],
+            **(
+                {
+                    "subjectOf": {
+                        "spatialCoverage": p["subjectOf"].get("spatialCoverage", {})
+                    }
+                }
+                if "subjectOf" in p
+                else {}
+            ),
+        }
+        for p in parts
+    ]
     raster = any("subjectOf" in p for p in parts)
     people = [
         p["name"]

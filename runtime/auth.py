@@ -1,3 +1,4 @@
+from file_schema import is_sidecar, is_detail
 from datetime import datetime, timezone
 from fastapi import FastAPI
 from api.routers.events import router
@@ -50,6 +51,22 @@ def authorize(payload: dict):
             check["bucket"] == META and key == AUTHORED
         )
         canonical = check["bucket"] == META and key == CANONICAL
+        if check["bucket"] == META and (is_detail(key) or is_sidecar(key)):
+            editable = level <= PC.CHANGE
+            return {
+                "result": {
+                    "allow": editable
+                    and (
+                        read
+                        or (
+                            is_sidecar(key)
+                            and check["action"] == "s3:PutObject"
+                            and not resource.published
+                            and not resource.doi
+                        )
+                    )
+                }
+            }
         allowed = (read and level <= PC.VIEW and (writable or canonical)) or (
             check["action"] == "s3:PutObject"
             and writable

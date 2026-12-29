@@ -18,6 +18,7 @@ class S3Event(BaseModel):
     username: str
     user_id: Optional[int] = None
     file_size: int = 0
+    content_sha256: Optional[str] = None
     zone: str
 
 

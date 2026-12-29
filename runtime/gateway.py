@@ -1,5 +1,6 @@
 """Deployment-specific policy around the existing proxy's ASGI application."""
 
+from file_schema import is_sidecar, is_detail, RasterEdits
 import hashlib
 import re
 from fastapi import Response
@@ -32,10 +33,15 @@ async def restrict(request, call_next):
     authored = bucket == META and re.fullmatch(
         rf"/{META}/{RID}/{re.escape(AUTHORED)}", path
     )
+    key = path.split("/", 3)[-1]
+    metadata = bool(re.fullmatch(rf"/{META}/{RID}/.+", path))
+    file_edit = metadata and is_sidecar(key)
+    authored = authored or file_edit
     data = re.fullmatch(rf"/{DATA}/{RID}/data/contents/[\w-][\w. -]*", path)
     canonical = request.method == "GET" and re.fullmatch(
         rf"/{META}/{RID}/{re.escape(CANONICAL)}", path
     )
+    canonical = canonical or (metadata and request.method == "GET" and is_detail(key))
     if (
         not (authored or data or canonical)
         or request.method not in {"GET", "HEAD", "PUT"}
@@ -67,7 +73,10 @@ async def restrict(request, call_next):
             try:
                 value = json.loads(body.decode("utf8"))
                 json.dumps(value, allow_nan=False)
-                validate(value)
+                if file_edit:
+                    RasterEdits.model_validate(value)
+                else:
+                    validate(value)
             except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
                 return error(400, "InvalidArgument")
     return await call_next(request)
