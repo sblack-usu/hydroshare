@@ -3,7 +3,16 @@
 import sys
 import time
 from pathlib import Path
-from bench.run import db, name, clock, report, wait, http, META, DATA, CANONICAL
+from bench.run import (
+    GENERIC,
+    db,
+    name,
+    clock,
+    report,
+    wait,
+    http,
+)
+from settings import META, DATA, CANONICAL
 from jobs import sync, extract, catalog, s3
 
 rid = db.get("rid").decode()
@@ -86,7 +95,9 @@ response = http(root + "metadata")
 http_s = clock() - start
 doc = response.json()
 parts = doc["hasPart"]
-assert len(parts) == n and sum("subjectOf" in p for p in parts) == n
+assert len(parts) == n and sum("subjectOf" in p for p in parts) == (0 if GENERIC else n)
+assert {p["name"] for p in parts} == {name(i) for i in range(n)}
+content_type = "file" if GENERIC else "GeoTIFF"
 if case == "edit":
     assert (
         next(p for p in parts if p["name"] == name(0))["subjectOf"]["variableMeasured"][
@@ -112,7 +123,7 @@ for route in ["search", "facets"]:
     times = []
     for i in range(4):
         start = clock()
-        r = http("discover/" + route + "?term=Basinlab&contentType=GeoTIFF")
+        r = http("discover/" + route + "?term=Basinlab&contentType=" + content_type)
         times.append(round((clock() - start) * 1000, 2))
         if i == 3:
             assert (

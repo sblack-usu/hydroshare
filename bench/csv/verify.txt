@@ -1,0 +1,2 @@
+{"verified_hashes": 5000, "byte_downloads": 3}
+{"accepted_s": 0.15876954200211912, "through_merge_s": 33.96518393199949, "task_s": 33.76620093200472, "failures": 0}

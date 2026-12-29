@@ -1,0 +1,2 @@
+{"count":"100","cycle":"fresh","metadata":582.2607079999999,"ready":944.349208,"open":121.89279199999976,"heap":44794896,"nodes":4870,"errors":[]}
+{"count":"100","cycle":"reload","metadata":518.5721660000002,"ready":856.4695830000003,"open":114.59141699999964,"heap":70100428,"nodes":4870,"errors":[]}

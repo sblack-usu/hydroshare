@@ -1,7 +1,11 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 const [rid, count] = process.argv.slice(2);
-assert.equal(process.env.COMPOSE_PROJECT_NAME, "hs-tiff-lab-71");
+const generic = process.env.PROFILE === "generic";
+assert.equal(
+  process.env.COMPOSE_PROJECT_NAME,
+  generic ? "hs-csv-lab-82" : "hs-tiff-lab-71",
+);
 const origin = "http://127.0.0.1:19430";
 const browser = await chromium.launch({
   executablePath: process.env.HEADLESS_CHROME,
@@ -40,7 +44,9 @@ try {
     const ready = performance.now() - start;
     await folder.locator(".v-list-item__prepend button").first().click();
     await tree
-      .getByText("station_00000.tif", { exact: true })
+      .getByText(generic ? "station_00000.csv" : "station_00000.tif", {
+        exact: true,
+      })
       .first()
       .waitFor();
     const open = performance.now() - start - ready;

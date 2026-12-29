@@ -1,5 +1,7 @@
 # Thousands of GeoTIFFs on one private resource
 
+See the [5,000-file generic CSV comparison](csv/README.md).
+
 Measured at bbb7084a2 in a disposable local scientific project. No cloud services, user data, production credentials or search schema changes. The JSON lines in results/ are observed values. Decimal MB below. One run per checkpoint, no extrapolated timings.
 
 **The current worker cannot efficiently ingest this as an ordinary burst.** Twenty signed uploads took 0.535 s, queued up to 16 waiting extracts and generated 20 whole-resource merges in 3.14 s. There were 21 manifests including creation. A new sync is queued for every accepted extraction. Even identical replay produced a new retained generation. The worker repeatedly writes and reads system objects, fetches raw inputs, checks for overrides, verifies ETags, retains the document and manifest and replaces the search row. Adding one file at a time makes cumulative work roughly quadratic.

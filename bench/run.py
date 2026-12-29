@@ -38,8 +38,21 @@ def wait(key, expected):
         time.sleep(0.05)
 
 
+GENERIC = os.environ["PROFILE"] == "generic"
+EXTENSION = "csv" if GENERIC else "tif"
+
+
 def name(i):
-    return f"basin_{i % 25:02}/station_{i:05}.tif"
+    return f"basin_{i % 25:02}/station_{i:05}.{EXTENSION}"
+
+
+def observations(i):
+    rows = ["station,timestamp,flow_lps"]
+    for hour in range(52):
+        rows.append(
+            f"{i:05},2024-01-{1 + hour // 24:02}T{hour % 24:02}:00Z,{(i + hour) % 100:02}.05"
+        )
+    return ("\n".join(rows) + "\n").encode()
 
 
 def tile(i):
@@ -101,7 +114,7 @@ def upload(rid, lo, hi, native=False):
         client.put_object(
             Bucket=DATA,
             Key=rid + "/data/contents/" + name(i),
-            Body=tile(i),
+            Body=observations(i) if GENERIC else tile(i),
             IfNoneMatch="*",
         )
         for j, queue in enumerate(["extract", "s3_events"]):

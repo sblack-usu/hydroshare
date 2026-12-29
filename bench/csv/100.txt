@@ -1,0 +1,4 @@
+{"n": 100, "case": "batch", "coalesced": 100, "wall_s": 0.6240502500004368, "merge_s": 0.607610459002899, "rss_kib": 97456, "peak_kib": 99644}
+{"n": 100, "case": "batch", "rid": "8b0ecab704954f2095594de92429a5fe", "objects": 408, "stored": 1204650, "canonical": 162858, "manifest": 607672, "history": 811032, "data": 158700, "bson": 8763, "http_s": 0.12621412499720464}
+{"route": "search", "ms": [171.98, 122.42, 135.03, 135.52], "size": 7579}
+{"route": "facets", "ms": [132.04, 171.57, 134.89, 153.75], "size": 215}
