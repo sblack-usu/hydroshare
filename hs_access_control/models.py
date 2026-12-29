@@ -206,3 +206,40 @@ class GroupResourcePrivilege(PrivilegeBase):
 
     class Meta:
         unique_together = ("group", "resource")
+
+
+class GroupPolicy(models.Model):
+    """Additional GroupAccess fields kept separate for existing SQLite volumes."""
+
+    group = models.OneToOneField(Group, on_delete=models.CASCADE, related_name="policy")
+    description = models.TextField(default="")
+    purpose = models.TextField(default="")
+    discoverable = models.BooleanField(default=False)
+    public = models.BooleanField(default=False)
+    shareable = models.BooleanField(default=True)
+    auto_approve = models.BooleanField(default=False)
+    requires_explanation = models.BooleanField(default=False)
+
+
+# (Revised Sept 17, 2021)
+#############################################
+class GroupMembershipRequest(models.Model):
+    request_from = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="ru2gmrequest"
+    )
+
+    # when user is requesting to join a group this will be blank
+    # when a group owner is sending an invitation, this field will represent the inviting user
+    invitation_to = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="iu2gmrequest",
+    )
+    group_to_join = models.ForeignKey(
+        Group, on_delete=models.CASCADE, related_name="g2gmrequest"
+    )
+    date_requested = models.DateTimeField(editable=False, auto_now_add=True)
+    explanation = models.TextField(null=True, blank=True, max_length=300)
+    redeemed = models.BooleanField(default=False)

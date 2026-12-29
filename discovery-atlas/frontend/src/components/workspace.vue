@@ -40,6 +40,13 @@
           <v-icon v-else>mdi-account</v-icon> {{ section }}
         </button>
       </div>
+      <GroupDirectory
+        v-if="collaborate && tab === 'Groups'"
+        :account="account"
+        :selected="selectedItem"
+        @updated="refresh()"
+        @select="selected = $event"
+      />
       <v-row>
         <v-col cols="12" md="3">
           <v-card variant="outlined" class="facet">
@@ -61,7 +68,7 @@
                 :title="item.name"
                 :subtitle="
                   tab === 'Groups'
-                    ? 'My role · ' + role(member(item, account.current))
+                    ? 'My role · ' + groupRole(member(item, account.current))
                     : '@' + item.username
                 "
                 @click="selected = item.id"
@@ -111,7 +118,7 @@
                 :key="m.id"
                 class="me-2 mb-2"
                 prepend-icon="mdi-account"
-                >{{ user(m.id) }} · {{ role(m.role) }}</v-chip
+                >{{ user(m.id) }} · {{ groupRole(m.role) }}</v-chip
               >
             </div>
             <p class="text-subtitle-1 mb-3">
@@ -163,6 +170,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from "vue";
+import GroupDirectory from "./group-directory.vue";
 import { useRoute } from "vue-router";
 const collaborate = useRoute().name === "collaborate";
 const account = ref<any>(null),
@@ -186,6 +194,8 @@ const headers = [
 ];
 const role = (r: string) =>
   ({ Change: "Editor", View: "Viewer", Owner: "Owner" })[r] || r;
+const groupRole = (r: string) =>
+  ({ Change: "Manager", View: "Member", Owner: "Owner" })[r] || r;
 const category = (r: any) => (r.role === "Owner" ? "Owned" : "Shared with me");
 const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString() : "—");
 const options = computed(() =>

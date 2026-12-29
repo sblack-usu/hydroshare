@@ -19,7 +19,57 @@ READER = (
     "Requires a signed-in reader. Owners may manage other grants. Non-owners may extend "
     "access only up to their own level on private records."
 )
+GROUPS = "Groups & membership"
 OPS = {
+    "find_groups": (
+        GROUPS,
+        "Find groups and invitations",
+        MEMBER + " Hidden groups require membership or invitation.",
+        [],
+    ),
+    "create_group": (
+        GROUPS,
+        "Create a local group",
+        MEMBER + " Names must be unique and cannot be numeric.",
+        [409],
+    ),
+    "show_group": (
+        GROUPS,
+        "View group details",
+        MEMBER + " Public rosters are visible to local users.",
+        [404],
+    ),
+    "configure_group": (
+        GROUPS,
+        "Edit group privacy and enrollment",
+        "Owner only. Resource grants are independent.",
+        [404],
+    ),
+    "join_group": (
+        GROUPS,
+        "Request membership or invite someone",
+        MEMBER
+        + " Open enrollment grants Member immediately. Invitations require an owner.",
+        [404, 409],
+    ),
+    "decide_group": (
+        GROUPS,
+        "Resolve a pending membership",
+        "Owners decide applications. Only invitees can accept invitations. Owners can cancel invitations.",
+        [404, 409],
+    ),
+    "group_role": (
+        GROUPS,
+        "Change membership role",
+        "Owners control roles. Managers may promote Members to Manager or step down if sharing is enabled.",
+        [404, 409],
+    ),
+    "leave_group": (
+        GROUPS,
+        "Leave a group or remove a member",
+        "Owners can remove others. Any member can leave except the sole owner.",
+        [404, 409],
+    ),
     "config": (
         IDENTITY,
         "Read enabled types and form schemas",
@@ -47,7 +97,8 @@ OPS = {
     "canonical": (
         META,
         "Read canonical dataset JSON-LD",
-        READ + " The projection can lag accepted edits. Find effective GeoTIFF metadata by relative name "
+        READ
+        + " The projection can lag accepted edits. Find effective GeoTIFF metadata by relative name "
         'with `dataset.hasPart.find(part => part.name === "logan1.tif")?.subjectOf`.',
         [403, 404],
     ),
@@ -181,6 +232,9 @@ OPS = {
     ),
 }
 PARAMS = {
+    "gid": "Local group ID from Find groups.",
+    "uid": "Existing group member's numeric user ID.",
+    "request_id": "Pending request or invitation ID from the group detail.",
     "pk": "Local 32-character hexadecimal resource ID returned by creation.",
     "generation": "Generation ID from hs:generation in the canonical JSON-LD.",
     "require": "Challenge anonymous clients for local credentials.",
@@ -383,6 +437,19 @@ RESULTS = {
     "search": list[Hit] | Facets | list[Hint],
 }
 EXAMPLES = {
+    "create_group": {
+        "name": "River observers",
+        "privacy": "discoverable",
+        "description": "Survey team",
+    },
+    "configure_group": {
+        "description": "Survey team",
+        "privacy": "public",
+        "auto_approve": True,
+    },
+    "join_group": {"explanation": "I survey this watershed."},
+    "decide_group": {"accept": True},
+    "group_role": {"role": "Manager"},
     "create": {"name": "Elevation survey"},
     "edit": {"name": "Elevation survey", "keywords": ["terrain"]},
     "write_edits": {"bandName": "Snow depth", "unit": "cm"},
@@ -414,7 +481,7 @@ def enrich(spec):
         "Only mock or test DOI registration is supported."
     )
     spec["tags"] = [
-        {"name": n} for n in (IDENTITY, RESOURCE, META, FILES, ACL, FIND, PUB)
+        {"name": n} for n in (IDENTITY, RESOURCE, META, FILES, ACL, GROUPS, FIND, PUB)
     ]
     components = spec["components"]["schemas"]
 

@@ -39,7 +39,7 @@ def run():
     grant({"group_id": "missing"}, 2, 404)
     grant({"group_id": "researchers"}, 1, 400)
     share("owner", status=400)
-    share("view", "bob-team", 403)
+    share("view", "bob-team", 404)
     share("view", "alice-team")
     share("view")
     level("view")

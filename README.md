@@ -22,6 +22,8 @@ Atlas Local ties its replica set to the container hostname. Fresh installs use t
 
 Use `docker compose logs --tail 40 api auth proxy worker` for diagnosis. Stop with `docker compose stop`. Use the same PROFILE setting for Compose commands. Compose may warn about preserved volumes for other profiles. Rebuild changed images with `./start.sh --build`. The local run used an existing MinIO image via MINIO_IMAGE=local-pilot-minio:2025-02 in .env. The default public image pull was not tested.
 
+In Collaborate, use Find Groups, Create Group or Group details. The owner can open a group to review applications. In the file explorer, right-click Rename and press Enter or Save. Escape cancels. Use Shift for a range or Command/Ctrl to toggle siblings. See the [5,000-file benchmark](bench/README.md) before testing large inventories.
+
 ## Verify
 
 With one profile running, use Python 3.11+, uv and a Chromium executable. The tests create persistent demo resources and mock publications.
@@ -34,8 +36,11 @@ python3 file_test.py
 node ui/files.mjs
 node ui/docs.mjs
 node ui/access.mjs
+node ui/bulk.mjs
+python3 membership_test.py
+node ui/groups.mjs
 # Scientific profile only
-if [ "${PROFILE:-generic}" = scientific ]; then python3 raster_test.py; fi
+if [ "${PROFILE:-generic}" = scientific ]; then python3 raster_test.py && python3 folder_test.py; fi
 docker compose exec -T api python runtime/test_doi.py
 docker compose exec -T api python runtime/test_publication.py
 uv run --with boto3 scoped_test.py

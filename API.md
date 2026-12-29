@@ -1,6 +1,6 @@
 # Standalone API inventory
 
-At 3e24e65be Swagger listed 21 paths and 26 method/path pairs. This revision lists **16 paths and 23 operations** across seven groups. Five GET routes were consolidated and two file operations were added. Each Discover operation selector counts as part of one parameterized path.
+At 3e24e65be Swagger listed 21 paths and 26 method/path pairs. The cleanup at bbb7084a2 left 16 paths and 23 operations across seven groups. The membership workflows add five paths and eight operations, giving **21 paths and 31 operations** in eight groups. Five GET routes were consolidated and two file operations were added. Each Discover operation selector counts as part of one parameterized path.
 
 Use /docs for examples and /openapi.json for the generated contract. All application operations start with /api. In the table, R expands to /api/resources/{pk}. Keep trailing slashes where shown.
 
@@ -22,6 +22,11 @@ Use /docs for examples and /openapi.json for the generated contract. All applica
 | R/share/{privilege}/group/{group_id}/ | POST | Same form, distinct group resolution and membership rules. |
 | R/publish | POST | Owner publication and write lock. Use mock mode for tests. |
 | /api/discover/{operation} | GET | Discover uses search, facets and typeahead against Atlas with current access checks. |
+| /api/groups | GET, POST | Find Groups and create a local group with an initial owner. |
+| /api/groups/{gid} | GET, PUT | Privacy-filtered details and owner settings. |
+| /api/groups/{gid}/requests | POST | Request membership, join automatically or invite a local person. |
+| /api/groups/{gid}/requests/{request_id} | POST | Accept, decline or withdraw the pending item. |
+| /api/groups/{gid}/members/{uid} | PUT, DELETE | Change a role, leave or remove an existing member. |
 
 ## Consolidations
 

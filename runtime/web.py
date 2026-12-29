@@ -281,7 +281,9 @@ def raster_key(pk, name, user):
     response_model=RasterEdits,
     responses={
         200: ETAG,
-        204: {"description": "No authored overrides yet. No ETag. Create with If-None-Match: *."},
+        204: {
+            "description": "No authored overrides yet. No ETag. Create with If-None-Match: *."
+        },
     },
 )
 def read_edits(pk: str, name: str, user=Depends(current)):
@@ -527,7 +529,7 @@ def access(pk: str, include_targets: bool = False, user=Depends(member)):
     }
 
 
-def principal(user_id, group_id):
+def principal(user_id, group_id, user, resource):
     if (user_id is None) == (group_id is None):
         raise HTTPException(400, "Specify exactly one of user_id and group_id")
     name = str(group_id if group_id is not None else user_id)
@@ -535,6 +537,13 @@ def principal(user_id, group_id):
         raise HTTPException(400, "Invalid subject")
     if group_id is not None:
         groups = Group.objects.filter(gaccess__active=True)
+        if not user.is_superuser:
+            from django.db.models import Q
+            from groups import visible
+
+            # A resource owner must be able to revoke a prior grant after leaving.
+            prior = GroupGrant.objects.filter(resource=resource).values("group_id")
+            groups = groups.filter(Q(pk__in=visible(user)) | Q(pk__in=prior))
         target = groups.filter(name=name).first()
         if not target and name.isdecimal():
             target = groups.filter(pk=int(name)).first()
@@ -556,7 +565,7 @@ def principal(user_id, group_id):
 def change(pk, user, level, user_id=None, group_id=None, via_access=False):
     resource = resource_for(pk, user, PC.CHANGE if via_access else PC.VIEW)
     actor = privilege(user, resource)
-    target = principal(user_id, group_id)
+    target = principal(user_id, group_id, user, resource)
     if group_id is not None:
         if level == PC.OWNER:
             raise HTTPException(400, "Groups cannot own resources")
@@ -716,6 +725,9 @@ routes(app, catalog, current)
 import workspace  # noqa: E402
 
 workspace.routes(app, member)
+import groups  # noqa: E402
+
+groups.routes(app, member)
 from fastapi.openapi.utils import get_openapi  # noqa: E402
 
 
