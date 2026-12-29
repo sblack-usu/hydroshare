@@ -1,5 +1,12 @@
 <template>
   <v-container id="main-container">
+    <nav v-if="signedIn" class="d-flex align-center ga-4 mb-6 py-3 border-b">
+      <strong>HydroShare · Beta</strong>
+      <router-link to="/my-resources">My Resources</router-link>
+      <router-link to="/">Discover</router-link>
+      <v-spacer />
+      <form action="/auth/logout" method="post"><v-btn type="submit" variant="text">Sign out</v-btn></form>
+    </nav>
     <router-view name="content" :key="$route.fullPath" />
   </v-container>
 
@@ -24,7 +31,13 @@ import { CzNotifications } from "@cznethub/cznet-vue-core";
   components: { CzNotifications },
 })
 class App extends Vue {
-  created() {}
+  signedIn = false;
+  async created() {
+    if (import.meta.env.VITE_LOCAL_ZONES !== "1" || location.pathname === "/sign-in") return;
+    const response = await fetch("/api/session");
+    if (response.ok) this.signedIn = (await response.json()).hydroshare;
+    else if (response.status === 401) location.replace("/sign-in");
+  }
 }
 export default toNative(App);
 </script>

@@ -1,9 +1,8 @@
 <template>
   <v-container>
-    <div class="d-flex align-center ga-4 mb-4">
+    <div v-if="!remote" class="d-flex align-center ga-4 mb-4">
       <router-link to="/">Discover</router-link>
       <v-spacer />
-      <form v-if="remote" action="/auth/logout" method="post"><v-btn type="submit">Sign out</v-btn></form>
     </div>
     <v-alert v-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
     <v-skeleton-loader v-if="!data && !error" type="card" />
@@ -12,9 +11,24 @@
         <h1 class="text-h4">{{ data.name }}</h1>
         <v-chip size="small">{{ data.creativeWorkStatus.name }}</v-chip>
         <v-spacer />
-        <v-btn v-if="!editing" :disabled="busy" color="primary" @click="edit">Edit metadata</v-btn>
+        <v-btn
+          v-if="!editing && data.pilotEditable !== false && !data.partial"
+          :disabled="busy"
+          color="primary"
+          @click="edit"
+          >Edit metadata</v-btn
+        >
       </div>
-      <p v-if="remote" class="mb-4">Beta files are read only. Edits are stored in the pilot bucket.</p>
+      <p v-if="remote" class="mb-4">
+        Beta files are read only.
+        <span v-if="data.partial"
+          >Showing a partial preview because legacy conversion failed. Editing is disabled.</span
+        >
+        <span v-else-if="!data.pilotEditable"
+          >Only private, unpublished and editable resources can be edited.</span
+        >
+        <span v-else>Saving stores metadata in the pilot bucket only.</span>
+      </p>
       <template v-if="editing">
         <div @input.capture="recordInput" :inert="busy">
           <cz-form v-model="draft" :schema="schema" :uischema="layout" :config="formConfig" />
@@ -105,6 +119,15 @@ const order = [
   "spatialCoverage",
   "temporalCoverage",
 ];
+// 6016 personOrOrgDetail, projected onto the current develop definitions.
+function detail(label:string,keys:string[]){
+ return {type:"VerticalLayout",options:{label},elements:keys.map(k=>({type:"Control",scope:"#/properties/"+k}))}
+}
+const people={elementLabelProp:["name"],childLabelProp:"name",showSortButtons:true,collapsed:true,
+ detail:{type:"Control",scope:"#",options:{dropdown:true,flat:true,title:"Type",detail:{
+  0:detail("Person",["name","email","affiliation","identifier"]),
+  1:detail("Organization",["name","url","address"])
+ }}}};
 function controls(keys: string[]) {
   return {
     type: "VerticalLayout",
@@ -112,6 +135,7 @@ function controls(keys: string[]) {
       type: "Control",
       scope: "#/properties/" + k,
       label: schema.value.properties[k].title || k,
+      options:["creator","contributor"].includes(k)?people:k==="description"?{multi:true}: {},
     })),
   };
 }
@@ -122,6 +146,7 @@ const extra = computed(() =>
 );
 async function get(url: string) {
   const r = await fetch(url, { cache: "no-store" });
+  if (r.status === 401) location.replace("/sign-in");
   if (!r.ok) throw Error();
   return r.json();
 }
@@ -173,7 +198,13 @@ async function edit() {
     if (!r.ok && r.status !== 404) throw Error();
     tag = r.headers.get("etag");
     if (r.ok && !tag) throw Error();
-    draft.value = r.ok ? await r.json() : { name: data.value.name };
+    draft.value = r.ok
+      ? await r.json()
+      : Object.fromEntries(
+          fields.value
+            .filter((k) => data.value[k] != null && (!Array.isArray(data.value[k]) || data.value[k].length))
+            .map((k) => [k, JSON.parse(JSON.stringify(data.value[k]))]),
+        );
     editing.value = true;
   } catch {
     error.value = "Unable to load the latest authored metadata.";
@@ -247,6 +278,7 @@ onMounted(async () => {
   try {
     schema.value = await get("/api/schema");
     data.value = await get(api);
+    remote.value = data.value.pilotEditable === undefined ? undefined : true;
     await refresh();
   } catch {
     error.value = "Resource unavailable. Check access or retry after processing.";

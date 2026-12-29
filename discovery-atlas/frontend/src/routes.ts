@@ -41,6 +41,9 @@ export const routes: RouteRecordRaw[] = [
 ];
 
 if (import.meta.env.VITE_LOCAL_ZONES === "1") {
+  for (const path of ["/my-resources", "/sign-in"]) {
+    routes.unshift({path,components:{content:()=>import("./components/landing-page/pilot-account.vue")}});
+  }
   routes.unshift({
     path: "/resource-v2/:resourceId",
     name: "pilot-resource",

@@ -47,7 +47,7 @@ services:
     environment: *runtime
     networks: [local]
     command: python -m uvicorn fixture_auth:app --host 0.0.0.0 --port 8001 --no-access-log
-    volumes: [*source, "./.local/users:/run/pilot/users:ro", "./.local/remote:/run/pilot/remote:ro", "../../hs_s3_auth/api:/app/api:ro"]
+    volumes: [*source, "./.local/users:/run/pilot/users:ro", "../../hs_s3_auth/api:/app/api:ro"]
     depends_on: [redis]
   s3-proxy:
     image: ${PROXY_IMAGE:-hs-pilot-proxy:dev}
@@ -57,7 +57,7 @@ services:
       AUTH_SERVICE_URL: http://auth:8001
     networks: [local, edge]
     ports: ["127.0.0.1:${PILOT_S3_PORT:-19090}:9000"]
-    volumes: [*source, "./.local/minio:/run/pilot/minio:ro", "./.local/remote:/run/pilot/remote:ro", "../../hs_s3_proxy/api:/app/api:ro", "../../hs_cloudnative_schemas/schema/json_schemas:/schemas:ro"]
+    volumes: [*source, "./.local/minio:/run/pilot/minio:ro", "../../hs_s3_proxy/api:/app/api:ro", "../../hs_cloudnative_schemas/schema/json_schemas:/schemas:ro"]
     command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000 --no-access-log
     depends_on:
       initialize: {condition: service_completed_successfully}
@@ -78,7 +78,7 @@ services:
     <<: *api
     command: python -m uvicorn web:app --host 0.0.0.0 --port 8000 --no-access-log
     ports: ["127.0.0.1:${PILOT_PORT:-19080}:8000"]
-    volumes: [*source, "./.local/users:/run/pilot/users:ro", "./.local/oauth:/run/pilot/oauth:ro", "../../hs_cloudnative_schemas/schema/json_schemas:/schemas:ro"]
+    volumes: [*source, "./.local/users:/run/pilot/users:ro", "../../hs_core/hydroshare_schemaorg_adapter.py:/app/hs_core/hydroshare_schemaorg_adapter.py:ro", "../../hs_cloudnative_schemas:/app/hs_cloudnative_schemas:ro", "../../hs_cloudnative_schemas/schema/json_schemas:/schemas:ro"]
     networks: [local, edge]
     depends_on: [s3-proxy]
 networks:

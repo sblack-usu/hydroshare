@@ -1,0 +1,24 @@
+# docker compose -p hs-beta -f compose.yaml -f beta.yaml up -d --build
+x-beta: &beta
+  PILOT_HYDROSHARE: "1"
+services:
+  api:
+    environment: *beta
+    ports: !override ["127.0.0.1:18762:8000"]
+    volumes:
+      - type: bind
+        source: ${HOME}/.config/hydroshare-pilot/beta.env
+        target: /run/pilot/credentials.env
+        read_only: true
+        bind:
+          create_host_path: false
+  s3-proxy:
+    ports: !reset []
+    networks: !override [local, outbound]
+    environment: *beta
+  worker:
+    environment: *beta
+  auth:
+    environment: *beta
+networks:
+  outbound: {}

@@ -9,7 +9,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from settings import resources, secret, beta_rid
+from settings import resources, secret, beta, zone_for
 import beta_access
 from storage import routes
 
@@ -21,8 +21,10 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 
 
 def owner(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
-    if beta_rid:
-        beta_access.check(request)
+    if beta:
+        beta_access.session(request)
+        if "rid" in request.path_params:
+            beta_access.check(request, request.path_params["rid"])
         return "overlay"
     if not credentials:
         raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
@@ -48,37 +50,62 @@ async def privacy(request, call_next):
     return response
 
 
+@app.get("/api/my-resources")
+def mine(request: Request, page: int = 1, term: str = ""):
+    result = beta_access.mine(request, page, term)
+    ids = [item["id"] for item in result["rows"]]
+    registered = set(db.discovery.distinct("_id", {"zone": "overlay", "_id": {"$in": ids}}))
+    for row in result["rows"]:
+        row["registered"] = row["id"] in registered
+    return result
+
+
+@app.get("/api/session")
+def status(request: Request):
+    if beta:
+        beta_access.session(request)
+    return {"hydroshare": beta}
+
+
 @app.get("/")
+@app.get("/my-resources")
+@app.get("/sign-in")
 @app.get("/resource-v2/{resource_id}")
-def vue(user=Depends(owner)):
+def vue(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
+    if beta and request.url.path != "/sign-in":
+        try:
+            beta_access.session(request)
+        except HTTPException:
+            from fastapi.responses import RedirectResponse
+
+            return RedirectResponse("/sign-in", 303)
+    if not beta:
+        owner(request, credentials)
     return FileResponse("/vue/index.html")
 
 
 @app.get("/api/resources/{rid}")
 def resource(rid: str, request: Request, user=Depends(owner)):
-    if resources.get(rid) != user:
+    if zone_for(rid) != user:
         raise HTTPException(404)
     row = db.discovery.find_one({"_id": rid, "zone": user})
-    if not row and user == "overlay":
-        record = request.state.beta[2]
-        return {
-            "name": record.get("resource_title") or record.get("title") or "Beta resource",
-            "creativeWorkStatus": {"name": "Private"},
-            "creator": [],
-            "hasPart": [],
-            "keywords": [],
-        }
+    if user == "overlay":
+        document = row["document"][0] if row else beta_access.preview(request, rid)
+        return dict(document, pilotEditable=request.state.editable, pilotRegistered=bool(row))
     if not row:
         raise HTTPException(404)
     return row["document"][0]
 
 
 @app.get("/hsapi/discovery-atlas/content-types")
-def types(user=Depends(owner)):
-    return db.discovery.distinct("content_types", scope_for(user))
+def types(request: Request, user=Depends(owner)):
+    return db.discovery.distinct("content_types", scope_for(user, request))
 
 
-def scope_for(user):
+def scope_for(user, request):
+    if user == "overlay":
+        ids = db.discovery.distinct("_id", {"zone": "overlay"})
+        return {"zone": "overlay", "_id": {"$in": beta_access.visible(request, ids)}}
     return {"zone": user, "_id": {"$in": [rid for rid, owner in resources.items() if owner == user]}}
 
 
@@ -97,7 +124,7 @@ def discover(
     if not 1 <= pageSize <= 100 or pageNumber < 1 or len(term) > 256:
         raise HTTPException(400)
     offset = int(paginationToken) if paginationToken.isdecimal() else (pageNumber - 1) * pageSize
-    scope = scope_for(user)
+    scope = scope_for(user, request)
     for name, field in (
         ("keyword", "keywords"),
         ("contentType", "content_types"),

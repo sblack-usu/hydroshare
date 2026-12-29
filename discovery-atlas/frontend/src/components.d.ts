@@ -21,6 +21,7 @@ declare module 'vue' {
     'Cd.searchSidebar': typeof import('./components/search-results/cd.search-sidebar.vue')['default']
     'Cd.spatialCoverageMap': typeof import('./components/search-results/cd.spatial-coverage-map.vue')['default']
     'Cz.login': typeof import('./components/account/cz.login.vue')['default']
+    PilotAccount: typeof import('./components/landing-page/pilot-account.vue')['default']
     PilotFileMetadata: typeof import('./components/landing-page/pilot-file-metadata.vue')['default']
     PilotResource: typeof import('./components/landing-page/pilot-resource.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']

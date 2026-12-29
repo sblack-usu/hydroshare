@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from pymongo import MongoClient
-from settings import configure, resources, zones, META
+from settings import configure, zone_for, zones, META
 
 configure()
 from hs_event_s3.celery_app import celery_app as app  # noqa: E402
@@ -24,7 +24,9 @@ retry = dict(autoretry_for=(Exception,), retry_backoff=True, max_retries=3, igno
 
 def binding(bucket, key):
     rid, _, name = key.partition("/")
-    zone = resources[rid]
+    zone = zone_for(rid)
+    if not zone:
+        raise ValueError("Unbound resource")
     if not (
         (bucket == META and name == ".hsmetadata/user_metadata.json")
         or (zone != "overlay" and bucket == zones[zone]["bucket_name"] and name.startswith("data/contents/"))
@@ -97,7 +99,9 @@ def extract(bucket, object_path, **event):
 
 @app.task(name="hs_event_s3.tasks.sync_discovery_collection", **retry)
 def sync(rid):
-    zone = resources[rid]
+    zone = zone_for(rid)
+    if not zone:
+        raise ValueError("Unbound resource")
     authored = read_json(rid + "/.hsmetadata/user_metadata.json")
     parts = [
         read_json(row["Key"])
@@ -115,7 +119,7 @@ def sync(rid):
         "description": "",
         "keywords": [],
         "hasPart": parts,
-        "creator": [{"name": zone}],
+        "creator": [] if zone == "overlay" else [{"name": zone}],
         "contributor": [],
         **authored,
         "identifier": [route],

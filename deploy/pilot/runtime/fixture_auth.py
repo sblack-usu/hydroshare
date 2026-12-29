@@ -1,28 +1,20 @@
 """Local fixture policy only. Reuse hs_s3_auth verification and event fanout."""
 
 from datetime import datetime, timezone
-import json
 from fastapi import FastAPI
 from api.routers.events import router
 from api.sigv4 import verify_signature_v4
-from pathlib import Path
-from settings import META, secret, zones, resources
+from settings import META, secret, zones, resources, beta, zone_for
 
 app = FastAPI()
 app.include_router(router, prefix="/s3")
-
-
-def delegation():
-    if (Path("/run/pilot/remote/beta.json")).is_file():
-        return json.loads(secret("beta.json"))
-    return {}
 
 
 @app.post("/minio/verify-signature/")
 def verify(payload: dict):
     info = payload["auth_info"]
     key = info["access_key"]
-    if key in resources.values():
+    if (key == "overlay" and beta) or (not beta and key in resources.values()):
         password = secret(key)
     else:
         return {"allow": False}
@@ -40,16 +32,7 @@ def authorize(payload: dict):
     action = check["action"]
     read = action in ("s3:GetObject", "s3:HeadObject")
     contents = name.startswith("data/contents/")
-    if resources.get(rid) == user:
-        if user == "overlay" and contents:
-            bound = delegation()
-            return {
-                "result": {
-                    "allow": read
-                    and bound.get("resource") == rid
-                    and check["bucket"] == zones["beta"]["bucket_name"]
-                }
-            }
+    if user and zone_for(rid) == user:
         data = user != "overlay" and check["bucket"] == zones[user]["bucket_name"] and contents
         author = check["bucket"] == META and name == ".hsmetadata/user_metadata.json"
         return {"result": {"allow": (data or author) and (read or action == "s3:PutObject")}}

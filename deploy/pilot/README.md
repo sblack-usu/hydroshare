@@ -33,11 +33,22 @@ Open http://127.0.0.1:19080/ with Basic user **river** and the generated passwor
 
 Open a result and select **Edit metadata**. The form loads the latest authored S3 version. Cancel makes no changes. Save uses If-Match or create-only If-None-Match. The web container signs the exact same scoped S3 operations for the browser as smoke.py, using server-held keys and the existing proxy. It has no direct storage access. The explorer lists processed files for local zones. Upload is create-only and limited to 10 MiB. Failed or delayed extraction may leave an accepted upload pending. Run browser.cjs once on fresh fixtures after smoke.py because it adds browser.txt. It checks editing, reload and upload. Use the default loopback origin.
 
-## Optional single-resource beta mode
+## HydroShare beta account
 
-Keep this deployment separate from the existing 18762 application. Use a dedicated Compose project and volumes, keep port 19080 and run init.py first.
+Use Compose v2.24.4 or newer. Stop the previous listener on 18762 first. The beta override mounts only the approved ~/.config/hydroshare-pilot/beta.env file read-only into the API. Keep it mode 0600. It must define HYDROSHARE_CLIENT_ID and HYDROSHARE_CLIENT_SECRET for the beta client registered with http://127.0.0.1:18762/auth/callback. HYDROSHARE_SCOPE=read write is required for temporary S3 accounts. With read scope alone the catalog can be listed but S3 downloads are unavailable.
 
-1. Set PILOT_BETA_RID in the ignored .env to one approved private, editable resource. This switches the web service to beta OAuth only. Fixture Basic login cannot reach the overlay. Never share .local/users/overlay or expose this stack beyond loopback.
-2. With a beta client approved for **http://127.0.0.1:19080/auth/callback**, create a private mode 0600 .local/oauth/beta.env with HYDROSHARE_CLIENT_ID, HYDROSHARE_CLIENT_SECRET and HYDROSHARE_SCOPE=read. Do not reuse an unrelated registration. The approved 18762 callback alone is insufficient. The provider ported from pilot_proxy/beta_login.py uses authorization code, S256 PKCE and userInfo. This is HydroShare OAuth, with no assumption about upstream OIDC or enforcement of PKCE by beta.
-3. For downloads provide .local/remote/beta.json with access, secret and resource from an existing temporary sblack delegation matching PILOT_BETA_RID. Confirm the configured beta bucket name. The proxy signs GET/HEAD to s3.beta.hydroshare.org. The web service uses the existing HydroShare files catalog for enumeration. No creation or deletion of service accounts or upstream writes. Rotate or remove that file and recreate auth and s3-proxy when it expires.
-4. Recreate the project. Visit http://127.0.0.1:19080/auth/login. The callback opens the bound resource. The app rechecks owner, private status, editability and location against beta on each protected request. Its initial preview uses the resource title, not a complete legacy migration. Save writes only pilot metadata and queues merge/index. Beta source extraction and account-wide browsing remain separate work. A single static zone credential cannot safely represent a dynamic set of resources from multiple owners. Expand the binding only after adding per-request delegation selection and worker authorization renewal. No beta content or credentials are needed for fixture tests.
+```sh
+cd deploy/pilot
+python3 -B init.py
+unset PILOT_BETA_RID
+docker compose -p hs-beta -f compose.yaml -f beta.yaml up -d --build
+docker compose -p hs-beta -f compose.yaml -f beta.yaml exec api python -m unittest test_beta
+```
+
+Open http://127.0.0.1:18762/ and select **Sign in with HydroShare**. The beta site handles sign-in, including upstream OIDC where enabled. This app uses HydroShare OAuth authorization code with S256 PKCE and userInfo. It does not accept an ID token or configure a second identity provider. One API worker holds the login in memory for up to 15 minutes. Sign out ends this app session only. The pilot is restricted to the sblack beta identity. Use PILOT_BETA_RID only for an optional single-resource restriction.
+
+My Resources lists owned resources, filters and pages through the existing beta API, and checks each role. Open a resource to read the original descriptive metadata via sysmeta and scimeta and the repository schema.org adapter. No registration from an open or cancel. Only private, unpublished, editable resources can save a pilot overlay. Saving goes through the local proxy and Celery into pilot MinIO and Atlas. Discover filters registered IDs against current beta ownership. Existing storage from earlier pilot deployments is not automatically imported.
+
+Files stay read-only. For each listing or download the API verifies owner, zone, bucket and prefix and requests a temporary S3 account. The API signs for s3.beta.hydroshare.org and the internal proxy forwards only scoped GET operations, retaining the beta signature. Temporary keys stay in memory and are revoked in a finally block. If cleanup fails, check the beta service account list for expiration. Empty listings can use the beta catalog. Only source keys served through the authorized S3 endpoint can download. The 10 MiB limit remains in effect. No beta writes, remote bucket provisioning or automatic background beta raster extraction. Large-account search, groups, public sharing and specialized map editing are outside this deployment.
+
+Stop this project with `docker compose -p hs-beta -f compose.yaml -f beta.yaml down`. Keep its volumes and credentials for restart.

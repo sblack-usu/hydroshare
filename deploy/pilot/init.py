@@ -6,7 +6,7 @@ from pathlib import Path
 
 directory = Path(".local")
 directory.mkdir(mode=0o700, exist_ok=True)
-for sub in ["remote", "users", "oauth"]:
+for sub in ["users"]:
     (directory / sub).mkdir(mode=0o700, exist_ok=True)
 for name in ["minio", "overlay", *resources.values()]:
     path = directory / ("" if name == "minio" else "users") / name

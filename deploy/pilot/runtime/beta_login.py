@@ -1,18 +1,20 @@
 """Opt-in loopback OAuth checkpoint. No fixture routes or provider secrets in logs."""
 
 import base64
+from contextlib import contextmanager
+from datetime import datetime
 import hashlib
 import os
 import re
 import secrets
 import stat
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 
 import requests
 
 BETA = "https://beta.hydroshare.org"
-CALLBACK = "http://127.0.0.1:19080/auth/callback"
+CALLBACK = "http://127.0.0.1:18762/auth/callback"
 ACCOUNTS = "/hsapi/user/service/accounts/s3/"
 INFO = "/hsapi/userInfo/"
 
@@ -44,7 +46,7 @@ def settings(path):
     for name, expected in fixed.items():
         require(values.get("HYDROSHARE_" + name, expected) == expected)
     scope = values.get("HYDROSHARE_SCOPE", "read")
-    require(scope in ("read",))
+    require(scope in ("read", "read write"))
     client = values["HYDROSHARE_CLIENT_ID"]
     secret = values["HYDROSHARE_CLIENT_SECRET"]
     require(client and secret and not client.startswith("<") and not secret.startswith("<"))
@@ -117,3 +119,36 @@ class Provider:
         require(token and deadline > time.time())
         require(self.call(INFO, token=token).get("username") == "sblack")
         return token, deadline
+
+    @contextmanager
+    def credentials(self, rid, token, deadline, *, record=None, read_location=None):
+        require(self.scope == "read write" and re.fullmatch("[0-9a-f]{32}", rid))
+        require(deadline > time.time() + 60)
+        require(self.call(INFO, token=token).get("username") == "sblack")
+        root = "/hsapi2/resource/" + rid
+        require(self.call(root + "/permission/json/", token=token)["permission"] == "owner")
+        if read_location is None:
+            require(self.call(root + "/sharing_status/json/", token=token)["sharing_status"] == "private")
+        location = self.call("/hsapi/resource/s3/" + rid + "/", token=token)
+        require(location["prefix"].rstrip("/") == rid + "/data/contents" and location["bucket"])
+        if read_location is not None:
+            require(
+                location["bucket"] == read_location["bucket"] and location["zone"] == read_location["zone"]
+            )
+        require(deadline > time.time() + 30)
+        if record is not None:
+            record.append("private_owner_verified" if read_location is None else "read_owner_verified")
+        issued = self.call(ACCOUNTS, "POST", 201, token, json={"expiry": 1})
+        if record is not None:
+            record.append("account_issued")
+        key = issued["access_key"]
+        require(re.fullmatch(r"sblack:[A-Za-z0-9_-]+", key))
+        try:
+            expiry = datetime.fromisoformat(issued["expiry"].replace("Z", "+00:00"))
+            require(expiry.tzinfo and 5 < expiry.timestamp() - time.time() <= 86460)
+            require(issued["secret_key"] and deadline > time.time())
+            yield key, issued["secret_key"], min(deadline, expiry.timestamp() - 5)
+        finally:
+            self.call(ACCOUNTS + quote(key, safe=":"), "DELETE", 204, token)
+            if record is not None:
+                record.append("account_deleted")

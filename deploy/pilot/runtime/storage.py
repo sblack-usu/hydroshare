@@ -5,9 +5,9 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError, BotoCoreError
 from fastapi import APIRouter, Depends, Request, HTTPException, Response
-from settings import resources, secret, META, zones
+from settings import zone_for, secret, META, zones, safe_file
 from schema import schema
-from beta_access import catalog
+import beta_files
 
 
 def storage(user):
@@ -35,7 +35,7 @@ def routes(owner, db):
     api = APIRouter()
 
     def client(rid: str, user=Depends(owner)):
-        if resources.get(rid) != user:
+        if zone_for(rid) != user:
             raise HTTPException(404)
         return storage(user)
 
@@ -43,13 +43,13 @@ def routes(owner, db):
     def files(rid: str, request: Request, user=Depends(owner), s3=Depends(client)):
         if user == "overlay":
             try:
-                names = list(catalog(request))
+                names = beta_files.inventory(request, rid)
             except Exception:
                 raise HTTPException(503, "Beta inventory unavailable") from None
         else:
             row = db.discovery.find_one({"_id": rid, "zone": user})
             names = [part["name"] for part in row["document"][0]["hasPart"]] if row else []
-        return {"names": [n for n in names if allowed(n)], "readOnly": user == "overlay"}
+        return {"names": [n for n in names if safe_file(n)], "readOnly": user == "overlay"}
 
     @api.api_route("/s3/{rid}/{key:path}", methods=["GET", "PUT"])
     async def object_io(rid: str, key: str, request: Request, user=Depends(owner), s3=Depends(client)):
@@ -57,8 +57,24 @@ def routes(owner, db):
 
         authored = key == ".hsmetadata/user_metadata.json"
         remote = user == "overlay"
-        if not authored and (not key.startswith("data/contents/") or not allowed(key[14:])):
+        if not authored and (
+            not key.startswith("data/contents/") or not (safe_file(key[14:]) if remote else allowed(key[14:]))
+        ):
             raise HTTPException(403)
+        if remote and not authored:
+            if request.method != "GET":
+                raise HTTPException(403)
+            try:
+                data = await run_in_threadpool(beta_files.read, request, rid, key)
+            except Exception:
+                raise HTTPException(503, "Delegated beta download unavailable") from None
+            if len(data) > 10485760:
+                raise HTTPException(413)
+            return Response(
+                data,
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"},
+            )
         target = dict(
             Bucket=META if authored else zones["beta" if remote else user]["bucket_name"], Key=rid + "/" + key
         )

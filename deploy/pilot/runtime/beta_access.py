@@ -1,12 +1,15 @@
-"""Opt-in, single-process, single-resource beta mode."""
+"""Opt-in, single-process, owner-scoped beta mode."""
 
 import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import RedirectResponse
-from beta_login import Provider, settings, CALLBACK, INFO, random_id, require
-from settings import beta_rid, zones
+from beta_login import Provider, settings, CALLBACK, random_id, require
+from settings import beta, zones, zone_for
+from my_resources import listing
+from concurrent.futures import ThreadPoolExecutor
+from secrets import compare_digest
 
 router = APIRouter()
 pending = {}
@@ -14,9 +17,9 @@ sessions = {}
 
 
 def provider():
-    if not beta_rid:
+    if not beta:
         raise HTTPException(404)
-    return Provider(*settings(Path("/run/pilot/oauth/beta.env")))
+    return Provider(*settings(Path("/run/pilot/credentials.env")))
 
 
 @router.get("/auth/login")
@@ -27,11 +30,13 @@ def login():
         for key, (_, expiry) in list(cache.items()):
             if expiry <= now:
                 cache.pop(key, None)
-    state, verifier = random_id(), random_id()
-    pending[state] = (verifier, now + 300)
+    if len(pending) >= 64:
+        raise HTTPException(429)
+    state, verifier, binding = random_id(), random_id(), random_id()
+    pending[state] = ((verifier, binding), now + 300)
     reply = RedirectResponse(api.login(CALLBACK, state, verifier), 303)
     reply.set_cookie(
-        "compose_state", state, max_age=300, httponly=True, samesite="lax", path="/auth/callback"
+        "compose_state", binding, max_age=300, httponly=True, samesite="lax", path="/auth/callback"
     )
     return reply
 
@@ -39,15 +44,16 @@ def login():
 @router.get("/auth/callback")
 def callback(request: Request, state: str = "", code: str = ""):
     try:
-        require(state and state == request.cookies.get("compose_state") and code)
-        verifier, expiry = pending.pop(state)
+        require(state and code)
+        (verifier, binding), expiry = pending.pop(state)
+        require(compare_digest(binding, request.cookies.get("compose_state", "")))
         require(expiry > time.time())
         issued = provider().exchange(CALLBACK, code, verifier)
     except Exception:
         raise HTTPException(403, "Sign-in failed. Start again at /auth/login.") from None
     key = random_id()
     sessions[key] = issued
-    reply = RedirectResponse("/resource-v2/" + beta_rid, 303)
+    reply = RedirectResponse("/my-resources", 303)
     reply.delete_cookie("compose_state", path="/auth/callback")
     reply.set_cookie("compose_login", key, max_age=900, httponly=True, samesite="lax")
     return reply
@@ -56,44 +62,108 @@ def callback(request: Request, state: str = "", code: str = ""):
 @router.post("/auth/logout")
 def logout(request: Request):
     sessions.pop(request.cookies.get("compose_login"), None)
-    reply = RedirectResponse("/auth/login", 303)
+    reply = RedirectResponse("/", 303)
     reply.delete_cookie("compose_login")
     return reply
 
 
-def check(request):
+def session(request):
     try:
-        token, expiry = sessions[request.cookies.get("compose_login")]
-        require(expiry > time.time())
-        api = provider()
-        root = "/hsapi2/resource/" + beta_rid
-        require(api.call(INFO, token=token)["username"] == "sblack")
-        require(api.call(root + "/permission/json/", token=token)["permission"] == "owner")
-        require(api.call(root + "/sharing_status/json/", token=token)["sharing_status"] == "private")
-        record = api.call("/hsapi/resource/" + beta_rid + "/sysmeta/", token=token)
-        require(
-            record["resource_id"] == beta_rid
-            and all(record.get(k) is False for k in ("public", "published", "immutable", "discoverable"))
-        )
-        loc = api.call("/hsapi/resource/s3/" + beta_rid + "/", token=token)
-        require(
-            loc["prefix"].rstrip("/") == beta_rid + "/data/contents"
-            and loc["zone"] == "hydroshare"
-            and loc["bucket"] == zones["beta"]["bucket_name"]
-            and expiry > time.time()
-        )
-        request.state.beta = (api, token, record)
+        token, deadline = sessions[request.cookies.get("compose_login")]
+        require(deadline > time.time())
+        return provider(), token, deadline
     except Exception:
-        raise HTTPException(403, "Private beta access unavailable. Sign in at /auth/login.") from None
+        raise HTTPException(401, "Sign in to HydroShare again") from None
 
 
-def catalog(request):
-    api, token, _ = request.state.beta
-    prefix = "/" + beta_rid + "/data/contents/"
+def owns(api, token, deadline, rid):
+    return (
+        zone_for(rid) == "overlay"
+        and time.time() < deadline
+        and api.call("/hsapi2/resource/" + rid + "/permission/json/", token=token)["permission"] == "owner"
+        and time.time() < deadline
+    )
+
+
+def visible(request, ids):
+    api, token, deadline = session(request)
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            allowed = list(pool.map(lambda rid: owns(api, token, deadline, rid), ids))
+        require(time.time() < deadline)
+        return [rid for rid, ok in zip(ids, allowed) if ok]
+    except Exception:
+        raise HTTPException(503, "Cannot verify beta access") from None
+
+
+def mine(request: Request, page: int = 1, term: str = ""):
+    api, token, deadline = session(request)
+    try:
+        result = listing(api, token, deadline, page, term.strip())
+        result["rows"] = [r for r in result["rows"] if zone_for(r["id"]) == "overlay"]
+        return result
+    except Exception:
+        raise HTTPException(503, "HydroShare resource listing unavailable") from None
+
+
+def check(request, rid):
+    api, token, deadline = session(request)
+    try:
+        require(owns(api, token, deadline, rid))
+        status = api.call("/hsapi2/resource/" + rid + "/sharing_status/json/", token=token)["sharing_status"]
+        record = api.call("/hsapi/resource/" + rid + "/sysmeta/", token=token)
+        require(record["resource_id"] == rid and time.time() < deadline)
+        request.state.beta = (api, token, record, status, deadline)
+        request.state.editable = status == "private" and all(
+            record.get(k) is False for k in ("public", "published", "immutable", "discoverable")
+        )
+        if request.method == "PUT":
+            require(request.state.editable)
+    except Exception:
+        raise HTTPException(403, "Owner access or edit permission unavailable") from None
+
+
+def preview(request, rid):
+    api, token, record, status, deadline = request.state.beta
+    base = "/hsapi/resource/" + rid + "/scimeta/"
+    try:
+        from legacy_convert import convert
+
+        result = convert(
+            record, api.call(base + "elements/", token=token), api.call(base + "custom/", token=token), status
+        )
+    except Exception:
+        result = {
+            "name": record.get("resource_title") or "Beta resource",
+            "description": record.get("abstract") or "",
+            "creator": [{"name": name} for name in record.get("authors", [])],
+            "partial": True,
+        }
+    if time.time() >= deadline:
+        raise HTTPException(401)
+    result.update(hasPart=[], creativeWorkStatus={"name": status.title()})
+    return result
+
+
+def location(request, rid):
+    api, token, record, status, deadline = request.state.beta
+    loc = api.call("/hsapi/resource/s3/" + rid + "/", token=token)
+    require(
+        loc["prefix"].rstrip("/") == rid + "/data/contents"
+        and loc["zone"] == "hydroshare"
+        and loc["bucket"] == zones["beta"]["bucket_name"]
+        and deadline > time.time()
+    )
+    return loc
+
+
+def catalog(request, rid):
+    api, token, _, _, deadline = request.state.beta
+    prefix = "/" + rid + "/data/contents/"
     names = {}
     count = None
     for page in range(1, 101):
-        data = api.call("/hsapi/resource/" + beta_rid + "/files/", token=token, params={"page": page})
+        data = api.call("/hsapi/resource/" + rid + "/files/", token=token, params={"page": page})
         if count is None:
             count = int(data["count"])
         require(count == data["count"])
@@ -102,6 +172,6 @@ def catalog(request):
             require(sep and name not in names)
             names[name] = int(item["size"])
         if not data["next"]:
-            require(len(names) == count)
+            require(len(names) == count and time.time() < deadline)
             return names
     raise ValueError

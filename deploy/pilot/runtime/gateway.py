@@ -6,11 +6,18 @@ from fastapi import Response
 import json
 import fastjsonschema
 from schema import schema
-from settings import configure, META
+from settings import configure, META, beta, zones, zone_for, safe_file
+from urllib.parse import urlsplit
+import logging
+import httpx
 
-configure(remote=True)
+configure()
 from api.main import app  # noqa: E402 - proxy consumes S3_ZONE_CONFIG on import
 
+from api.lib.s3_transport import forward_request  # noqa: E402
+from api.routes.external import s3_proxy  # noqa: E402
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
 validate = fastjsonschema.compile(schema, use_default=False)
 
 
@@ -25,6 +32,8 @@ async def restrict(request, call_next):
     headers = request.headers
     path = request.url.path
     bucket = path.split("/")[1]
+    if beta and bucket == zones["beta"]["bucket_name"]:
+        return await beta_read(request, bucket)
     authored = bucket == META and re.fullmatch(
         r"/pilot-metadata/[a-f0-9]{32}/\.hsmetadata/user_metadata\.json", path
     )
@@ -56,3 +65,46 @@ async def restrict(request, call_next):
             except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
                 return error(400, "InvalidArgument")
     return await call_next(request)
+
+
+async def beta_read(request, bucket):
+    """Preserve the short-lived beta signature. Beta verifies it against its own ACLs."""
+    path = request.url.path
+    headers = request.headers
+    params = request.query_params
+    if request.method != "GET" or not headers.get("authorization", "").startswith(
+        "AWS4-HMAC-SHA256 Credential=sblack:"
+    ):
+        return error(403, "AccessDenied")
+    if path.rstrip("/") == "/" + bucket:
+        prefix = params.get("prefix", "")
+        if (
+            not re.fullmatch("[a-f0-9]{32}/data/contents/", prefix)
+            or params.get("list-type") != "2"
+            or set(params) - {"prefix", "list-type", "encoding-type", "continuation-token", "max-keys"}
+            or len(params.multi_items()) != len(params)
+        ):
+            return error(403, "AccessDenied")
+        rid = prefix[:32]
+    else:
+        key = path[len(bucket) + 2 :]
+        rid = key[:32]
+        if params or not key.startswith(rid + "/data/contents/") or not safe_file(key[47:]):
+            return error(403, "AccessDenied")
+    if zone_for(rid) != "overlay":
+        return error(403, "AccessDenied")
+    endpoint = zones["beta"]["aws_s3_endpoint_url"]
+    target = endpoint + request.scope["raw_path"].decode("ascii")
+    if params:
+        target += "?" + request.scope["query_string"].decode("ascii")
+    forwarded = {
+        k: v
+        for k, v in headers.items()
+        if k in ("authorization", "x-amz-date", "x-amz-content-sha256", "x-amz-checksum-mode")
+    }
+    forwarded["host"] = urlsplit(endpoint).netloc
+    forwarded["accept-encoding"] = "identity"
+    try:
+        return await forward_request(s3_proxy._client, "GET", target, forwarded, b"")
+    except httpx.HTTPError:
+        return error(503, "ServiceUnavailable")

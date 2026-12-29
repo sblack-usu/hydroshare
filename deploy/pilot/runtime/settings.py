@@ -25,33 +25,40 @@ if len({META, *[z["bucket_name"] for z in zones.values()]}) != len(zones) + 1:
 
 def secret(name):
     directory = Path("/run/pilot") if ROOT == Path("/pilot") else ROOT.parent / ".local"
-    group = {"minio": "", "beta.json": "remote"}.get(name, "users")
+    group = {"minio": ""}.get(name, "users")
     return (directory / group / name).read_text().strip()
 
 
-def configure(remote=False):
+def configure():
     creds = dict(aws_access_key_id="pilotadmin", aws_secret_access_key=secret("minio"), region="us-east-1")
     config = {"metadata": dict(creds, bucket_name=META, aws_s3_endpoint_url=LOCAL)}
     for name, zone in zones.items():
-        if zone.get("remote"):
-            if remote and beta_rid and (Path("/run/pilot/remote/beta.json")).exists():
-                key = json.loads(secret("beta.json"))
-                if key["resource"] != beta_rid or not key["access"].startswith("sblack:"):
-                    raise ValueError("Beta delegation does not match binding")
-                config[name] = dict(
-                    zone,
-                    aws_access_key_id=key["access"],
-                    aws_secret_access_key=key["secret"],
-                    region="us-east-1",
-                )
-        else:
+        if not zone.get("remote"):
             config[name] = dict(zone, **creds)
     os.environ["S3_ZONE_CONFIG"] = json.dumps(config)
     return config
 
 
 beta_rid = os.getenv("PILOT_BETA_RID", "")
-if beta_rid:
-    if not re.fullmatch("[0-9a-f]{32}", beta_rid) or beta_rid in resources:
-        raise ValueError("Invalid beta binding")
-    resources[beta_rid] = "overlay"
+beta = bool(beta_rid) or os.getenv("PILOT_HYDROSHARE") == "1"
+if beta_rid and (not re.fullmatch("[0-9a-f]{32}", beta_rid) or beta_rid in resources):
+    raise ValueError("Invalid beta binding")
+
+
+def zone_for(rid):
+    if (
+        beta
+        and re.fullmatch("[0-9a-f]{32}", rid)
+        and rid not in resources
+        and (not beta_rid or rid == beta_rid)
+    ):
+        return "overlay"
+    return resources.get(rid)
+
+
+def safe_file(name):
+    return bool(
+        name
+        and not any(not p or p.startswith(".") for p in name.split("/"))
+        and not any(ord(c) < 32 or c in "<>\\" for c in name)
+    )
