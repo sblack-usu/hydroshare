@@ -31,6 +31,6 @@ An initial shared-infrastructure cost illustration is approximately $295/month f
 
 Domain isolation remains the primary unfinished objective. Publication and general spatial and temporal metadata are repository-level capabilities, not hydrology-specific functionality. The thin slice establishes a practical path to separating the domain-specific schemas, extractors, and visualizations from the generic application.
 
-**Recommendation:** Proceed with the two-profile architectural demonstration as the initial Year 2 pilot, and review the resulting cost and effort estimates with Callie before committing to production implementation or cost-recovery assumptions.
+**Recommendation:** Proceed with the two-profile architectural demonstration as the initial Year 2 pilot, and review the resulting cost and effort estimates before committing to production implementation or cost-recovery assumptions.
 
 Supporting specifications: [Architecture checkpoint assessment](architecture-checkpoint-assessment.md) · [Thin-slice specification](thin-slice.md) · [Federation and tenancy](federation-and-tenancy.md).
