@@ -277,6 +277,29 @@
                   <v-alert v-if="fileError" type="warning">{{
                     fileError
                   }}</v-alert>
+                  <v-dialog v-model="renameOpen" max-width="470">
+                    <v-card :title="renameTarget?.children ? 'Rename folder' : 'Rename file'">
+                      <form @submit.prevent="saveRename" @keydown.esc.prevent="renameOpen=false">
+                        <v-card-text>
+                          <v-text-field v-model="newName" autofocus label="New name" variant="outlined"
+                            :error-messages="renameError" />
+                        </v-card-text>
+                        <v-card-actions>
+                          <v-spacer />
+                          <v-btn title="Cancel rename (Escape)" prepend-icon="mdi-close"
+                            type="button" @click="renameOpen=false">Cancel</v-btn>
+                          <v-btn title="Save rename (Enter)" prepend-icon="mdi-check" color="primary"
+                            variant="flat" type="submit" :disabled="!!renameError">Save</v-btn>
+                        </v-card-actions>
+                      </form>
+                    </v-card>
+                  </v-dialog>
+                  <div class="text-caption mb-2" role="status" aria-live="polite">
+                    {{ explorer?.selectedItems?.length || 0 }} selected · Shift for a range ·
+                    Ctrl or ⌘ to toggle · Space to select · Escape to clear
+                  </div>
+                  <div @click.capture="selectRow" @keydown.capture="selectionKey"
+                    @mousedown.capture="guardSelection">
                   <cz-file-explorer
                     v-if="tree"
                     :key="revision"
@@ -294,6 +317,7 @@
                     :can-download-item="canDownload"
                     @download="download"
                   />
+                  </div>
                   <PilotFileMetadata :editable="data.pilotEditable && !editing" :generation="data['hs:generation']" @merged="refresh" :parts="data.hasPart" :api="api" :status="data.creativeWorkStatus.name" />
                 </div>
               </div>
@@ -702,7 +726,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import { CzForm, CzFileExplorer } from "@cznethub/cznet-vue-core";
 import CdAuthorProfile from "./cd.author-profile.vue";
@@ -1000,6 +1024,90 @@ async function save() {
   );
 }
 const destination=ref(""),operation=ref("copy"),transferOpen=ref(false),selection=ref<any[]>([])
+// CZNet 0.4.0 closes its inline input on Enter before some browsers fire
+// change. Use its selected rename target and submit once via the original handler.
+const renameOpen = ref(false), renameTarget = ref<any>(), newName = ref("")
+watch(() => explorer.value?.allItems.find((item:any) => item.isRenaming), item => {
+  if (!item) return
+  item.isRenaming = false
+  renameTarget.value = item
+  newName.value = item.name
+  renameOpen.value = true
+})
+const renameError = computed(() => {
+  if (!renameOpen.value) return ""
+  const name = newName.value.trim()
+  if (!name || name.includes("/") || name.includes("\\") || name.startsWith(".")) return "Enter a single name."
+  const siblings = explorer.value.getParent(renameTarget.value).children
+  return siblings.some((i:any) => i.key !== renameTarget.value.key && i.name === name)
+    ? "That name is already in use." : ""
+})
+async function saveRename(event: SubmitEvent) {
+  if (!renameOpen.value || renameError.value) return
+  const item = renameTarget.value
+  const input = (event.target as HTMLFormElement).querySelector("input")
+  renameOpen.value = false
+  if (input && item.name !== newName.value.trim()) {
+    await explorer.value.onRename(item, {target: input})
+  }
+}
+// The explorer exposes its drag-selection keys through customAttribute.
+let anchor: number | undefined
+function guardSelection(event: MouseEvent) {
+  if ((event.shiftKey || event.ctrlKey || event.metaKey) && (event.target as HTMLElement).closest(".v-treeview-item")) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+function selectionKey(event: KeyboardEvent) {
+  if ((event.target as HTMLElement).closest("input,button,textarea")) return
+  if (event.key === "Escape") {
+    explorer.value.unselectAll()
+    anchor = undefined
+  } else if (event.key === " ") selectRow(event)
+}
+function selectRow(event: MouseEvent | KeyboardEvent) {
+  const target = event.target as HTMLElement
+  const row = target.closest<HTMLElement>(".v-treeview-item")
+  if (!row || target.closest("input,button,textarea,.v-list-item__prepend")) {
+    if (row && target.closest(".v-list-item__prepend")) {
+      anchor = undefined
+      explorer.value.unselectAll()
+    }
+    return
+  }
+  const view = explorer.value
+  const key = (el:Element) => Number(el.querySelector("[customattribute]")?.getAttribute("customattribute"))
+  const item = view.getItemById(key(row))
+  if (!item || item.isDisabled) return
+  const toggle = event.ctrlKey || event.metaKey
+  const parent = view.getParent(item)
+  if (!toggle && !event.shiftKey && event.type === "click") {
+    anchor = item.key
+    return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  row.focus({preventScroll:true})
+  const siblings = new Map<number,any>(parent.children.map((i:any) => [i.key, i]))
+  const visible = Array.from(row.closest(".v-treeview")!.querySelectorAll<HTMLElement>(".v-treeview-item"))
+    .filter(el => el.getClientRects().length > 0).map(key)
+    .filter(id => siblings.has(id) && !siblings.get(id).isDisabled)
+  const from = visible.indexOf(anchor ?? -1), to = visible.indexOf(item.key)
+  let selected = [item]
+  if (event.shiftKey && from >= 0 && to >= 0) {
+    selected = visible.slice(Math.min(from,to),Math.max(from,to)+1).map(id => siblings.get(id))
+  } else {
+    if (toggle) {
+      const previous = view.selectedItems.filter((i:any) => visible.includes(i.key))
+      selected = previous.some((i:any) => i.key === item.key)
+        ? previous.filter((i:any) => i.key !== item.key) : [...previous,item]
+    }
+    anchor = item.key
+  }
+  view.unselectAll()
+  view.select(selected)
+}
 function chooseTransfer(kind:string){
   operation.value=kind
   selection.value=[...explorer.value.selectedItems]
@@ -1080,9 +1188,13 @@ async function mutate(item:any,action:string,target=""):Promise<boolean>{
 }
 async function applyTransfer(){
   transferOpen.value=false
+  fileError.value=""
   for(const item of selection.value){
     const target=destination.value.trim()+(selection.value.length>1?"/"+item.name:"")
-    if(!await mutate(item,operation.value,target))break
+    if(!await mutate(item,operation.value,target)){
+      fileError.value="Stopped at "+item.name+". Check for conflicts or changed permissions. Earlier changes may have completed."
+      break
+    }
   }
 }
 function deleteFileOrFolder(item:any){return mutate(item,"delete")}
