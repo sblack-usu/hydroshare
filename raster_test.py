@@ -11,7 +11,7 @@ rid = call("/api/resources", "POST", {"name": "Raster " + uuid4().hex[:8]}, stat
 ]["id"]
 root = "/api/resources/" + rid
 key = root + "/files/elevation.tif"
-edits = root + "/file-metadata/elevation.tif"
+edits = root + "/file-metadata-overrides/elevation.tif"
 print(rid, flush=True)
 call(key, "PUT", Path("test.tif").read_bytes(), status=202)
 
@@ -38,6 +38,8 @@ def ui(action):
 
 until(lambda: doc()["hasPart"])
 assert band() == "Band 1"
+assert call(edits, status=204) == (b"", None)
+call(root + "/file-metadata-overrides/absent.tif", status=404)
 call(edits, "PUT", {"sha256": "spoof"}, status=422, **{"If-None-Match": "*"})
 call(edits, "PUT", {}, status=428)
 call(edits, user="bob", status=403)

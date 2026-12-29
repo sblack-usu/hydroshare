@@ -263,7 +263,7 @@ def file_key(name):
     return "data/contents/" + name
 
 
-FILE_EDIT = "/api/resources/{pk}/file-metadata/{name:path}"
+FILE_EDIT = "/api/resources/{pk}/file-metadata-overrides/{name:path}"
 
 
 def raster_key(pk, name, user):
@@ -276,10 +276,29 @@ def raster_key(pk, name, user):
     return sidecar(scope(name))
 
 
-@app.get(FILE_EDIT, response_model=RasterEdits, responses={200: ETAG})
+@app.get(
+    FILE_EDIT,
+    response_model=RasterEdits,
+    responses={
+        200: ETAG,
+        204: {"description": "No authored overrides yet. No ETag. Create with If-None-Match: *."},
+    },
+)
 def read_edits(pk: str, name: str, user=Depends(current)):
-    """Read a file's authored overrides and ETag. NoSuchKey means no overrides yet."""
-    return storage(user, pk, raster_key(pk, name, user))
+    """Read only the authored override document. A stored reset returns 200 with {} and an ETag.
+
+    For effective file metadata, GET /api/resources/{pk}/metadata and select the relative path,
+    for example `dataset.hasPart.find(part => part.name === "logan1.tif")?.subjectOf`.
+    A missing override object (S3 NoSuchKey) returns 204. A missing dataset or extracted
+    GeoTIFF, or a disabled GeoTIFF profile, returns 404.
+    """
+    key = raster_key(pk, name, user)
+    try:
+        return storage(user, pk, key)
+    except HTTPException as exc:
+        if exc.status_code == 404 and exc.detail == "NoSuchKey":
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        raise
 
 
 @app.put(

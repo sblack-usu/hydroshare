@@ -121,7 +121,7 @@ const open = ref(false),
 let etag: string | null = null;
 const path = computed(
   () =>
-    props.api + "/file-metadata/" + props.file.name.split("/").map(encodeURIComponent).join("/"),
+    props.api + "/file-metadata-overrides/" + props.file.name.split("/").map(encodeURIComponent).join("/"),
 );
 const config = {
   initCollapsed: false,
@@ -150,13 +150,9 @@ async function edit() {
       fetch("/api/config"),
       fetch(path.value),
     ]);
-    if (
-      !s.ok ||
-      (!r.ok && !(r.status === 404 && (await r.json()).detail === "NoSuchKey"))
-    )
-      throw Error("Check access and reload.");
+    if (!s.ok || !r.ok) throw Error("Check access and reload.");
     etag = r.headers.get("etag");
-    draft.value = r.ok ? await r.json() : {};
+    draft.value = r.status === 204 ? {} : await r.json();
     schema.value = (await s.json()).fileSchemas.GeoTIFF;
   } catch (e) {
     error.value = e.message;

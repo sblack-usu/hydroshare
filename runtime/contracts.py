@@ -47,7 +47,8 @@ OPS = {
     "canonical": (
         META,
         "Read canonical dataset JSON-LD",
-        READ + " The projection can lag accepted edits.",
+        READ + " The projection can lag accepted edits. Find effective GeoTIFF metadata by relative name "
+        'with `dataset.hasPart.find(part => part.name === "logan1.tif")?.subjectOf`.',
         [403, 404],
     ),
     "authored": (

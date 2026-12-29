@@ -12,7 +12,7 @@ Use /docs for examples and /openapi.json for the generated contract. All applica
 | /api/my-resources | GET | My Resources and Collaborate. Local grants, groups and visible relationships. |
 | R/metadata | GET | Landing page, listings and external clients. Read canonical JSON-LD. |
 | R/authored | GET, PUT | Resource editor. Read and conditionally replace authored fields. |
-| R/file-metadata/{name} | GET, PUT | Scientific file editor. Read and conditionally set or reset GeoTIFF overrides. |
+| R/file-metadata-overrides/{name} | GET, PUT | Scientific file editor. Read and conditionally set or reset GeoTIFF overrides. |
 | R/generations/{generation} | GET | Provenance panel. Protected source and merge detail. |
 | R/files/{name} | GET, PUT, POST, DELETE | Explorer and Uppy. Read, create, copy or move, and remove a relative path. |
 | R/credentials | POST | External SigV4 clients, exercised by scoped_test.py. No browser needs the secret. |
@@ -30,6 +30,12 @@ Use /docs for examples and /openapi.json for the generated contract. All applica
 - Discover search replaces the duplicate query endpoint. Removed redundant content-type and unused creator-only suggestion selectors.
 - Renamed workspace to my-resources. Moved the legacy ACL, permission and Atlas clients under /api. File edits have a separate prefix so a nested file named authored can be downloaded. No legacy URL aliases.
 - Browser pages and Swagger assets are presentation routes. Signed S3 uses a separate listener. Proxy health, authorization and MinIO event handling are service concerns and excluded from application Swagger. The event worker consumes storage notifications directly.
+
+## File metadata
+
+Read GET /api/resources/{pk}/metadata for effective file values. For example, given the returned dataset, use `dataset.hasPart.find(part => part.name === "logan1.tif")?.subjectOf`. Match the full relative name for nested files.
+
+GET /api/resources/{pk}/file-metadata-overrides/{name} reads only the optional authored GeoTIFF document. When the file has extracted metadata and the override key alone is missing (S3 NoSuchKey), the API returns **204** without an ETag. Create with `If-None-Match: *`. A stored reset returns **200** with `{}` and an ETag. Use that ETag with If-Match for the next edit. A **404** means the dataset or extracted GeoTIFF is unavailable or the profile disables GeoTIFF.
 
 ## Write semantics
 

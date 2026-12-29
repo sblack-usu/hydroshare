@@ -6,6 +6,9 @@ const p=await browser.newPage({viewport:{width:1366,height:960}})
 try{
  const spec=await (await p.request.get(base+"/openapi.json")).json()
  const paths=Object.keys(spec.paths)
+ const overrides=spec.paths["/api/resources/{pk}/file-metadata-overrides/{name}"]
+ assert.ok(overrides.get.responses["204"] && overrides.put)
+ assert.match(overrides.get.description,/hasPart/)
  const ops=Object.values(spec.paths).flatMap(v=>Object.values(v))
  assert.equal(paths.length,16)
  assert.equal(ops.length,23)
