@@ -1,12 +1,13 @@
 {% extends 'pages/page.html' %}
 
-{% load ratings_tags pages_tags keyword_tags hydroshare_tags crispy_forms_tags %}
+{% load ratings_tags pages_tags hydroshare_tags crispy_forms_tags %}
 
 {% block extra_head %}
     <link rel="stylesheet" type="text/css" href="{% static 'css/jquery.dataTables.min.css' %}">
     <link href="{% static 'css/toolresource.css' %}" rel="stylesheet"/>
     <link href="{% static 'css/modal-vue.css' %}" rel="stylesheet"/>
     <link href="{% static 'css/hs-file-icons.css' %}" rel="stylesheet"/>
+    <link href="{% static 'css/file-preview.css' %}" rel="stylesheet"/>
     <link rel='stylesheet' type='text/css' href="{% static 'css/vuetify.2.64.min.css' %}">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.2/dist/leaflet.css"
     integrity="sha256-sA+zWATbFveLLNqWO2gtiw3HL/lh1giY/Inf1BJ0z14="
@@ -17,185 +18,11 @@
 
 {# ======= JSON-LD Structure ======= #}
 <script id="schemaorg" type="application/ld+json">
-{
-    "@context": "https://schema.org",
-    {% if cm.raccess.published %}
-    "@id": "https://doi.org/10.4211/hs.{{ cm.short_id }}#schemaorg",
-    "sameAs": "https://www.hydroshare.org/resource/{{ cm.short_id }}",
-    "url": "https://doi.org/10.4211/hs.{{ cm.short_id }}",
-    {% else %}
-    "@id": "https://www.hydroshare.org/resource/{{ cm.short_id }}#schemaorg",
-    "url": "https://www.hydroshare.org/resource/{{ cm.short_id }}",
-    {% endif %}
-    "@type": "Dataset",
-    "additionalType": "{{ cm.metadata.type.url }}",
-    "name": "{{ title }}",
-    "description": "{{ cm.metadata.description | escapejs }}",
-    "keywords": {{ keywords|safe }},
-    {% if cm.raccess.published %}
-    "creativeWorkStatus": "Published",
-    {% elif cm.raccess.public %}
-    "creativeWorkStatus": "Public",
-    {% elif cm.raccess.discoverable %}
-    "creativeWorkStatus": "Discoverable",
-    {% elif is_replaced_by %}
-    "creativeWorkStatus": "Obsolete",
-    {% else %}
-    "creativeWorkStatus": "Private",
-    {% endif %}
-    "inLanguage": "en-US",
-    {% if cm.raccess.published %}
-    "identifier": [
-      {
-        "@id": "https://doi.org/10.4211/hs.{{ cm.short_id }}",
-        "@type": "PropertyValue",
-        "propertyID": "https://registry.identifiers.org/registry/doi",
-        "url": "https://doi.org/10.4211/hs.{{ cm.short_id }}",
-        "value": "doi:10.4211/hs.{{ cm.short_id }}"
-      },
-      "https://www.hydroshare.org/resource/{{ cm.short_id }}"
-    ],
-    {% else %}
-    "identifier": [
-      "https://www.hydroshare.org/resource/{{ cm.short_id }}"
-    ],
-    {% endif %}
-    "creator": {{ creators | creator_json_ld_element | safe }},
-    {# There is discussion about adding more linked data fields for referenced items #}
-    {# https://github.com/hydroshare/hydroshare/issues/4566#issuecomment-1124283370 #}
-    {% if geospatial_relations %}
-    "about": [
-    {% for geospatial_relation in geospatial_relations %}{% if geospatial_relation.value|is_url %}
-      {
-        "@id": "{{ geospatial_relation.value | escapejs }}",
-        {# We might eventually want to encode related features with more specificity than generic https://schema.org/Place #}
-        {# Examples include https://schema.org/Landform and https://schema.org/BodyOfWater #}
-        "@type": "Place",
-        "url": "{{ geospatial_relation.value | escapejs }}"
-      }{%if not forloop.last%},{%endif%}
-    {% endif %}{% endfor %}
-    ],
-    {% endif %}
-    {% if temporal_coverage %}
-    "temporalCoverage": "{{ temporal_coverage.start_date }}/{{ temporal_coverage.end_date }}",
-    {% endif %}
-    {% if spatial_coverage.exists %}
-    {# Could include specific properties https://schema.org/GeospatialGeometry for related features #}
-    "spatialCoverage": {
-        "@type": "Place",
-        {% if spatial_coverage.name %}
-        "name": "{{ spatial_coverage.name }}",
-        {% endif %}
-        "geo": {
-            {% if spatial_coverage.type == 'point' %}
-            "@type": "GeoCoordinates",
-            "latitude": {{ spatial_coverage.north|floatformat:"4" }},
-            "longitude": {{ spatial_coverage.east|floatformat:"4" }}
-            {% else %}
-            "@type": "GeoShape",
-            "box": "{{ spatial_coverage.southlimit|floatformat:"4" }} {{ spatial_coverage.westlimit|floatformat:"4" }} {{ spatial_coverage.northlimit|floatformat:"4" }} {{ spatial_coverage.eastlimit|floatformat:"4" }}"
-            {% endif %}
-        }
-    },
-    {% endif %}
-    {% if cm.raccess.published %}
-    "publisher": {
-        "@id": "https://www.hydroshare.org"
-    },
-    {% endif %}
-    "provider": {
-        "@id": "https://www.hydroshare.org",
-        "@type": "Organization",
-        "name": "HydroShare",
-        "url": "https://www.hydroshare.org"
-    },
-    "includedInDataCatalog": {
-		"@type": "DataCatalog",
-		"name": "HydroShare",
-    	"url": "https://www.hydroshare.org/search/"
-	},
-	 {% if cm.metadata.rights.statement or cm.metadata.rights.url %}
-	"license": {
-	    "@type": "CreativeWork",
-	    {% if cm.metadata.rights.statement and cm.metadata.rights.url %}
-        "text": "{{ cm.metadata.rights.statement | escapejs }}",
-        "url": "{{ cm.metadata.rights.url }}"
-        {% elif cm.metadata.rights.statement %}
-        "text": "{{ cm.metadata.rights.statement | escapejs }}",
-        "name": "Customized license"
-        {% else %}
-        "url": "{{ cm.metadata.rights.url }}"
-        {% endif %}
-	},
-	{% endif %}
-    {% if cm.raccess.public %} "isAccessibleForFree": true, {% endif %}
-    {% if relations %}
-    "citation": [
-    {% for relation in relations %}
-        "{{ relation.value | escapejs }}"{%if not forloop.last%},{%endif%}
-    {% endfor %}
-    ],
-    {% endif %}
-    {% if fundingagencies %}
-    "funding": [
-    {% for agency in fundingagencies %}
-        {
-            "@type": "Grant",
-            "identifier": "{{ agency.award_number }}",
-            "name": "{{ agency.award_title | escapejs }}",
-            "funder": {
-                "@type": "Organization",
-                "name": "{{ agency.agency_name | escapejs }}",
-                "identifier": "{{ agency.agency_url }}"
-            }
-        }{%if not forloop.last%},{%endif%}
-        {% endfor %}
-    ],
-    {% endif %}
-    "dateCreated": "{{ cm.created | date:"c" }}",
-    "dateModified": "{{ cm.last_updated | date:"c"}}",
-    {% if cm.raccess.published %}"datePublished": "{{ cm|published_date | date:"c"}}", {% endif %}
-    "subjectOf": {
-        "@type": "DataDownload",
-        "name": "resourcemetadata.xml",
-        "description": "Dublin Core Metadata Document Describing the Dataset",
-        "url": "https://www.hydroshare.org/hsapi/resource/{{ cm.short_id }}/scimeta/",
-        "encodingFormat": "application/rdf+xml"
-    },
-    "distribution": {
-        "@type": "DataDownload",
-        "contentSize": "{{ cm.size|filesizeformat }}",
-        "encodingFormat": "application/zip",
-        "contentUrl": "https://www.hydroshare.org/hsapi/resource/{{ cm.short_id }}/",
-        "description": "Zipped BagIt Bag containing the HydroShare Resource",
-        "dateModified": "{{ cm.last_updated | date:"c" }}",
-        {% if cm.raccess.published %}
-        "identifier": [
-          "https://www.hydroshare.org/resource/{{ cm.short_id }}",
-          {
-            "@type": "PropertyValue",
-            "additionalType": [
-                "http://www.wikidata.org/entity/Q185235",
-                "http://id.loc.gov/vocabulary/preservation/cryptographicHashFunctions/md5"
-            ],
-            "identifier": "md5:{{ cm.bag_checksum }}",
-            "propertyID": "MD5",
-            "value": "{{ cm.bag_checksum }}"
-          }
-        ]
-        {% else %}
-        "identifier": [
-          "https://www.hydroshare.org/resource/{{ cm.short_id }}"
-        ]
-        {% endif %}
-    }
-}
+{{ schemaorg_json|json_dumps:4|safe }}
 </script>
 {% endblock %}
 
 {% block main %}
-    {% keywords_for page as kws %}
-    {% set_page_permissions page %}
     {% if page.perms.change and resource_edit_mode and not cm.raccess.published_or_review_pending %}
     {% csrf_token %}
     {% endif %}
@@ -465,7 +292,7 @@
                 </li>
             </ul>
 
-            <div class="col-xs-12 content-block">
+            <div class="col-sm-12 content-block">
                 <h3>
                   <span>Content</span>
                   {% if resource_edit_mode %}
@@ -608,7 +435,7 @@
                          {% if cm.raccess.require_download_agreement %}
                              data-agreement="true"
                          {% endif %}
-                         data-initial-file-count="{{ cm.files.all.count }}"
+                         data-initial-file-count="{{ file_count }}"
                          class="file-browser">
 
                         <div class="file-browser-container">
@@ -699,7 +526,7 @@
                                         <div id="fb-file-operations-controls" class="col-xs-12 col-sm-12">
                                             {% if page.perms.change and resource_edit_mode and cm.get_supported_upload_file_types != "()" %}
                                                 {% if not cm.raccess.published_or_review_pending or current_user.is_superuser %}
-                                                    <a {% if remaining_quota <= 0 %}disabled{% endif %} id="uppy-modal-trigger" type="button" data-fb-action="uploadFiles"
+                                                    <a {% if remaining_quota <= 0 %}disabled{% else %} id="uppy-modal-trigger" {% endif %} type="button" data-fb-action="uploadFiles"
                                                        class="btn btn-success btn-xs dz-clickable upload-toggle">
                                                         <i class="fa fa-plus"></i> Add files
                                                     </a>
@@ -955,7 +782,7 @@
 
         {% if site or extended_metadata_exists or res_add_metadata or resource_edit_mode %}
             {% if cm.resource_type == "ToolResource" %}
-                <div class="col-xs-12 content-block">
+                <div class="col-sm-12 content-block">
                     <h3>Configuration</h3>
                     <div id="resourceSpecificTab">
                         <div class="row">
@@ -1016,22 +843,23 @@
         {% for agency in fundingagencies %}
             {
                 "agency_id": "{{ agency.id }}",
-                "award_number": "{{ agency.award_number }}",
-                "award_title": "{{ agency.award_title | escapejs }}",
+                "award_number": "{{ agency.award_number|default_if_none:""|escapejs }}",
+                "award_title": "{{ agency.award_title|default_if_none:""|escapejs }}",
                 "agency_name": "{{ agency.agency_name | escapejs }}",
-                "agency_url": "{{ agency.agency_url }}"
+                "agency_url": "{{ agency.agency_url|default_if_none:""|escapejs }}"
             },
         {% endfor %}
       ];
       const SELF_ACCESS_LEVEL = "{{ self_access_level }}";
       const CAN_CHANGE = "{{ page.perms.change }}" === "True";
       const RES_TYPE = "{{ cm|resource_type }}";
-      const FILE_COUNT = {{ cm.files.all.count }};
+      const FILE_COUNT = {{ file_count }};
       const SUPPORTE_FILE_TYPES = "{{ cm.get_supported_upload_file_types }}";
       const ALLLOW_MULTIPLE_FILE_UPLOAD = "{{ cm.allow_multiple_file_upload }}";
       const RESOURCE_MODE = "{% if resource_edit_mode %}Edit{% else %}View{% endif %}";
       const RESOURCE_PUBLISHED_OR_UNDER_REVIEW = "{{ cm.raccess.published_or_review_pending }}" === "True";
       const CURRENT_USER_ID = {{ request.user.id|default:"null" }};
+      {# USERS_JSON now only contains owners for left header - full access data loaded on-demand #}
       const USERS_JSON = {{ users_json|safe }};
       const AUTHORS = [
           {% for author in creators %}
@@ -1065,18 +893,18 @@
       ];
       const TRACKING_APPLAUNCH_URL = "{% url 'tracking-applaunch' %}";
 
-      {% if show_manage_access %}
-          const QUOTA_HOLDER_PK = {{ quota_holder.pk  }};
-          const GROUP_IMAGE_DEFAULT_URL = "{% static 'img/home-page/step4.png' %}";
-          const CAN_CHANGE_RESOURCE_FLAGS = "{{ can_change_resource_flags }}" === "True";
-          const CAN_BE_PUBLIC_OR_DISCOVERABLE = "{{ cm.can_be_public_or_discoverable }}" === "True";
-          const RESOURCE_ACCESS = {
-              isPublic: "{{ cm.raccess.public }}" === "True",
-              isDiscoverable: "{{ cm.raccess.discoverable }}" === "True",
-              isShareable: "{{ cm.raccess.shareable }}" === "True",
-              isPrivateLinkSharing : "{{ cm.raccess.allow_private_sharing }}" === "True",
-          };
-      {% endif %}
+      {# Manage access data is now loaded on demand to reduce initial page load queries #}
+      const MANAGE_ACCESS_DATA_URL = "{% url 'get_manage_access_data' cm.short_id %}";
+      const GROUP_IMAGE_DEFAULT_URL = "{% static 'img/home-page/step4.png' %}";
+      
+      {# RESOURCE_ACCESS needs to be available globally for hs_file_browser.js #}
+      const RESOURCE_ACCESS = {
+          isPublic: "{{ cm.raccess.public }}" === "True",
+          isDiscoverable: "{{ cm.raccess.discoverable }}" === "True",
+          isShareable: "{{ cm.raccess.shareable }}" === "True",
+          isPrivateLinkSharing : "{{ cm.raccess.allow_private_sharing }}" === "True",
+      };
+      
       var spatial_coverage_type = "{{ spatial_coverage.type }}";
 
     </script>
@@ -1088,7 +916,11 @@
     <script src="https://unpkg.com/leaflet-fullscreen@1.0.2/dist/Leaflet.fullscreen.min.js" crossorigin=""></script>
     <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
     <script type="text/javascript" src="{% static 'js/coverageMap.js' %}"></script>
+    <script type="text/javascript" src="{% static 'js/resource-coverage.js' %}"></script>
     <script type="text/javascript" src="{% static 'js/hs-file-icons.js' %}"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+    <script type="text/javascript" src="{% static 'js/file-preview.js' %}"></script>
     <script type="text/javascript" src="{% static 'js/hs_file_browser.js' %}"></script>
     <script type="text/javascript" src="{% static 'js/resourceLandingAjax.js' %}"></script>
     <script type="text/javascript" charset="utf8" src="{% static 'js/jquery.dataTables.js' %}"></script>

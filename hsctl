@@ -23,15 +23,13 @@ while read line; do export $line; done < <(cat ${CONFIG_DIRECTORY}/hydroshare-co
 ### Docker Variables ###
 HS_DOCKER_CONTAINERS=(hydroshare defaultworker)
 HS_DOCKER_IMAGES=(hydroshare_hydroshare hydroshare_defaultworker)
-OTHER_DOCKER_CONTAINERS=(postgis rabbitmq redis solr)
+OTHER_DOCKER_CONTAINERS=(postgis redis)
 
 ### Pre-flight Variables ###
-DEV_SERVER='runuser -p -u hydro-service -g storage-hydro ./run-server'
-DEV_SSH_COMMAND='runuser -p -u hydro-service -g storage-hydro /usr/sbin/sshd'
+DEV_SERVER='runuser -p ./run-server'
+DEV_SSH_COMMAND='runuser -p /usr/sbin/sshd'
 PROD_SERVER='./run-server'
 PROD_SSH_COMMAND='# REMOVED SSH COMPONENT'
-
-USE_LOCAL_IRODS=false
 
 display_usage() {
     echo "*** HydroShare Control script ***"
@@ -39,13 +37,10 @@ display_usage() {
     echo "usage: $0 managepy [args] # use the arguments in a manage.py [args] call from the hydroshare container"
     echo "usage: $0 rebuild         # deletes hydroshare container contents only and deploys using exsiting database"
     echo "usage: $0 rebuild --db    # deletes all database and container contents and deploys from scratch"
-    echo "usage: $0 rebuild --db --nosolr  # same as 'rebuild --db' but skips solr update"
-    echo "usage: $0 rebuild_index   # rebuild solr index in a non-interactive way"
     echo "usage: $0 reset_all       # remove all data, containers and images that were previously deployed"
     echo "usage: $0 restart         # restarts the hydroshare container without rebuilding (includes preflight)"
     echo "usage: $0 start           # attempts to start all containers (without preflight)"
     echo "usage: $0 stop            # stops all running containers"
-    echo "usage: $0 update_index    # update solr index in a non-interactive way to be run as a cron job"
 }
 
 restart_hs() {
@@ -54,22 +49,6 @@ restart_hs() {
     delete_celerybeat_scheduler
     preflight_hs
     docker-compose start hydroshare defaultworker
-}
-
-solr_schema_hs() {
-    echo "SOLR SCHEMA:"
-    echo " - docker exec solr bin/solr create_core -c collection1 -n basic_config"
-    docker exec solr bin/solr create -c collection1 -d basic_configs
-    echo "  - docker exec hydroshare python manage.py build_solr_schema -f schema.xml"
-    docker exec hydroshare python manage.py build_solr_schema -f schema.xml
-    sleep 1s
-    echo "  - docker exec solr cp /hydroshare/schema.xml /opt/solr/example/solr/collection1/conf/schema.xml"
-    docker exec solr cp /hydroshare/schema.xml /opt/solr/server/solr/collection1/conf/schema.xml
-    echo "  - docker exec solr sed -i '/<schemaFactory class=\"ManagedIndexSchemaFactory\">/,+4d' /opt/solr/server/solr/collection1/conf/solrconfig.xml"
-    docker exec solr sed -i '/<schemaFactory class="ManagedIndexSchemaFactory">/,+4d' /opt/solr/server/solr/collection1/conf/solrconfig.xml
-    echo "  - docker exec solr rm /opt/solr/server/solr/collection1/conf/managed-schema"
-    docker exec solr rm /opt/solr/server/solr/collection1/conf/managed-schema
-
 }
 
 thumbnail_cleanup() {
@@ -122,11 +101,6 @@ preflight_hs() {
     echo "  - HS_LOG_FILES  :${HS_LOG_FILES}"
     echo "  - USE_SECURITY  :${USE_SECURITY}"
     # Generate docker-compose.yml
-    if [[ "$USE_LOCAL_IRODS" = true ]]; then
-        cp -rf ${HS_PATH}/scripts/templates/docker-compose-local-irods.template ${HS_PATH}/docker-compose.yml
-    else
-        cp -rf ${HS_PATH}/scripts/templates/docker-compose.template ${HS_PATH}/docker-compose.yml
-    fi
     sed -i $SED_EXT 's!HS_PATH!'${HS_PATH}'!g' ${HS_PATH}/docker-compose.yml
     sed -i $SED_EXT 's!HS_LOG_FILES!'${HS_LOG_FILES}'!g' ${HS_PATH}/docker-compose.yml
     # Create static directory if it does not exist
@@ -178,54 +152,36 @@ loaddb_hs() {
     # Ensure all prior connections to the database are removed prior to dropping the database
     docker exec -u postgres -ti postgis psql -c "REVOKE CONNECT ON DATABASE postgres FROM public;"
     docker exec -u postgres -ti postgis psql -c "SELECT pid, pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid();"
-    echo "  - docker exec -u hydro-service hydroshare dropdb -U postgres -h postgis postgres"
-    docker exec -u hydro-service hydroshare dropdb -U postgres -h postgis postgres
-    echo "  - docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION postgis;'"
-    docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION postgis;'
-    echo "  - docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION hstore;'"
-    docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION hstore;'
-    echo "  - docker exec -u hydro-service hydroshare createdb -U postgres -h postgis postgres --encoding UNICODE --template=template1"
-    docker exec -u hydro-service hydroshare createdb -U postgres -h postgis postgres --encoding UNICODE --template=template1
-    echo "  - docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET client_min_messages TO WARNING;'"
-    docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET client_min_messages TO WARNING;'
-    echo " - docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET idle_in_transaction_session_timeout TO 70000;'"
-    docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET idle_in_transaction_session_timeout TO 70000;'
-    echo "  - docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -q -f ${HS_DATABASE}"
-    docker exec -u hydro-service hydroshare psql -U postgres -h postgis -d postgres -q -f ${HS_DATABASE}
+    echo "  - docker exec hydroshare dropdb -U postgres -h postgis postgres"
+    docker exec hydroshare dropdb -U postgres -h postgis postgres
+    echo "  - docker exec hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION postgis;'"
+    docker exec hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION postgis;'
+    echo "  - docker exec hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION hstore;'"
+    docker exec hydroshare psql -U postgres -h postgis -d template1 -w -c 'CREATE EXTENSION hstore;'
+    echo "  - docker exec hydroshare createdb -U postgres -h postgis postgres --encoding UNICODE --template=template1"
+    docker exec hydroshare createdb -U postgres -h postgis postgres --encoding UNICODE --template=template1
+    echo "  - docker exec hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET client_min_messages TO WARNING;'"
+    docker exec hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET client_min_messages TO WARNING;'
+    echo " - docker exec hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET idle_in_transaction_session_timeout TO 70000;'"
+    docker exec hydroshare psql -U postgres -h postgis -d postgres -w -c 'SET idle_in_transaction_session_timeout TO 70000;'
+    echo "  - docker exec hydroshare psql -U postgres -h postgis -d postgres -q -f ${HS_DATABASE}"
+    docker exec hydroshare psql -U postgres -h postgis -d postgres -q -f ${HS_DATABASE}
 }
 
 migrate_hs() {
     echo "MIGRATE:"
-    echo "  - docker exec -u hydro-service hydroshare python manage.py migrate sites --noinput"
-    docker exec -u hydro-service hydroshare python manage.py migrate sites --noinput
-    echo "  - docker exec -u hydro-service hydroshare python manage.py migrate --fake-initial --noinput"
-    docker exec -u hydro-service hydroshare python manage.py migrate --fake-initial --noinput
-    echo "  - docker exec -u hydro-service hydroshare python manage.py fix_permissions"
-    docker exec -u hydro-service hydroshare python manage.py fix_permissions
+    echo "  - docker exec hydroshare python manage.py migrate sites --noinput"
+    docker exec hydroshare python manage.py migrate sites --noinput
+    echo "  - docker exec hydroshare python manage.py migrate --fake-initial --noinput"
+    docker exec hydroshare python manage.py migrate --fake-initial --noinput
+    echo "  - docker exec hydroshare python manage.py fix_permissions"
+    docker exec hydroshare python manage.py fix_permissions
 }
 
 manage_py_hs() {
     echo "MANAGEPY:"
-    echo "  - docker exec -u hydro-service -ti hydroshare python manage.py ${@:2}"
-    docker exec -u hydro-service -ti hydroshare python manage.py ${@:2}
-}
-
-solr_reload_hs() {
-    echo "SOLR RELOAD"
-    echo "  - docker exec hydroshare curl \"solr:8983/solr/admin/cores?action=RELOAD&core=collection1\""
-    docker exec hydroshare curl "solr:8983/solr/admin/cores?action=RELOAD&core=collection1"
-}
-
-update_solr_index() {
-    echo "UPDATE SOLR INDEX:"
-    echo "  - docker exec hydroshare python manage.py solr_update"
-    docker exec hydroshare python manage.py solr_update
-}
-
-rebuild_solr_index() {
-    echo "REBUILD SOLR INDEX:"
-    echo "  - docker exec hydroshare python manage.py rebuild_index --noinput"
-    docker exec hydroshare python manage.py rebuild_index --noinput
+    echo "  - docker exec -ti hydroshare python manage.py ${@:2}"
+    docker exec -ti hydroshare python manage.py ${@:2}
 }
 
 remove_hs_components(){
@@ -283,29 +239,14 @@ rebuild_hs() {
         loaddb_hs;
     fi
     dis_build
-    echo "  - docker exec hydroshare chown -R hydro-service:storage-hydro /hydroshare /tmp /shared_tmp"
-    docker exec hydroshare chown -R hydro-service:storage-hydro /hydroshare /tmp /shared_tmp
-    echo "  - docker exec -u hydro-service hydroshare python manage.py collectstatic -v0 --noinput"
-    docker exec -u hydro-service hydroshare python manage.py collectstatic -v0 --noinput
+    echo "  - docker exec hydroshare python manage.py collectstatic -v0 --noinput"
+    docker exec hydroshare python manage.py collectstatic -v0 --noinput
     # Ensure any autogenerated robots.txt file is removed so that django-robots can work
-    echo "  - docker exec -u hydro-service hydroshare rm -f hydroshare/static/static/robots.txt"
-    docker exec -u hydro-service hydroshare rm -f hydroshare/static/static/robots.txt
+    echo "  - docker exec hydroshare rm -f hydroshare/static/static/robots.txt"
+    docker exec hydroshare rm -f hydroshare/static/static/robots.txt
     migrate_hs
     sleep 3s
-    # prevent web crawling on development systems (ie beta) -- this should not be run on production
-    echo "  - docker exec -u hydro-service hydroshare python manage.py prevent_web_crawling"
-    docker exec -u hydro-service hydroshare python manage.py prevent_web_crawling
     thumbnail_cleanup
-    solr_schema_hs
-    sleep 2s
-    solr_reload_hs
-    sleep 2s
-    if [ "$3" != "--nosolr" ]; then
-        rebuild_solr_index
-        sleep 2s
-    else
-        echo "Skipping filling SOLR index. Fill via './hsctl managepy solr_update'"
-    fi
     restart_hs
     echo "END BUILD"
 }
@@ -315,11 +256,6 @@ reloaddb_hs() {
     migrate_hs
     sleep 3s
     thumbnail_cleanup
-    solr_schema_hs
-    sleep 2s
-    solr_reload_hs
-    sleep 2s
-    rebuild_solr_index
 }
 
 reset_all_hs() {
@@ -422,10 +358,6 @@ case "$1" in
     loaddb) reloaddb_hs $1
         ;;
     managepy) manage_py_hs "$@"
-        ;;
-    update_index) update_solr_index $1
-        ;;
-    rebuild_index) rebuild_solr_index $1 
         ;;
     maint_off) maint_off_hs $1
         ;;

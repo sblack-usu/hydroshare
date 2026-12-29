@@ -20,14 +20,15 @@ from django.core.exceptions import (
 from django.core.mail import send_mail
 from django.urls import reverse
 from django.db import transaction
-from django.db.models import Q, Prefetch
-from django.db.models.query import prefetch_related_objects
+from django.db.models import Q
 from django.http import HttpResponse, JsonResponse, HttpResponseForbidden, HttpResponseNotAllowed
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, HttpResponseBadRequest
 from django.shortcuts import redirect, get_object_or_404
 from django.shortcuts import render
 from django.template.response import TemplateResponse
-from django.utils.http import int_to_base36, urlencode
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_GET
+from django.utils.http import int_to_base36, urlencode, url_has_allowed_host_and_scheme
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import TemplateView
@@ -57,6 +58,18 @@ from theme.forms import RatingForm, UserProfileForm, UserForm
 from theme.forms import ThreadedCommentForm
 from theme.models import UserProfile, QuotaRequest, QuotaRequestForm, UserQuota
 from .forms import SignupForm
+
+
+@require_GET
+@ensure_csrf_cookie
+def csrf_cookie_view(request):
+    """
+    This view is used to set the CSRF cookie for cookie-based (session-authenticated) API calls.
+    It is typically called by browser-based or JavaScript clients (e.g., Vue, React)
+    that use session authentication and need the CSRF cookie for POST/PUT/DELETE requests.
+    Not needed for token-based authentication (e.g., JWT, OAuth).
+    """
+    return JsonResponse({"detail": "CSRF cookie set"})
 
 
 class UserProfileView(TemplateView):
@@ -112,13 +125,19 @@ class UserProfileView(TemplateView):
         if hasattr(settings, 'OIDC_CHANGE_PASSWORD_URL'):
             oidc_change_password_url = settings.OIDC_CHANGE_PASSWORD_URL
 
-        # get resource attributes used in profile page
-        resources = resources.only("title", "resource_type", "created")
-        prefetch_related_objects(
-            resources,
-            Prefetch("content_object__creators"),
-            Prefetch("content_object___description"),
-            Prefetch("content_object___title"),
+        # get the 5 most recently created resources
+        my_recent_resources = resources.order_by("-created")[:5]
+        my_recent_resources = my_recent_resources.values(
+            "short_id",
+            "resource_type",
+            "created",
+            "cached_metadata",
+        )
+        my_resources = resources.values(
+            "short_id",
+            "resource_type",
+            "created",
+            "cached_metadata",
         )
         quota_requests = QuotaRequest.objects.filter(
             request_from=u,
@@ -148,7 +167,8 @@ class UserProfileView(TemplateView):
             message = uq.get_quota_message(quota_data, include_quota_usage_info=False)
         return {
             "profile_user": u,
-            "resources": resources,
+            "my_recent_resources": my_recent_resources,
+            "my_resources": my_resources,
             "quota_message": message,
             "quota_data": quota_data,
             "quota_requests": quota_requests,
@@ -761,9 +781,7 @@ def home_router(request):
 
 @login_required
 def dashboard(request, template="pages/dashboard.html"):
-    my_username = request.user.username
-    user = User.objects.get(username=my_username)
-    my_recent = Variable.recent_resources(user, days=60, n_resources=5)
+    my_recent = Variable.recent_resources(request.user, days=60, n_resources=5)
 
     context = {"recent": my_recent}
     return render(request, template, context)
@@ -784,11 +802,30 @@ def login(
         login_msg = "Successfully logged in"
         authenticated_user = form.save()
         uq = authenticated_user.quotas.first()
-        add_msg = uq.get_quota_message()
-        if add_msg:
-            login_msg += " - " + add_msg
+        if uq:
+            add_msg = uq.get_quota_message()
+            if add_msg:
+                login_msg += " - " + add_msg
         info(request, _(login_msg))
         auth_login(request, authenticated_user)
+
+        # Secure redirect validation to prevent open redirect attacks
+        next_url = request.GET.get('next') or request.POST.get('next')
+        if next_url:
+            allowed_redirect_hosts = getattr(settings, "ALLOWED_REDIRECT_HOSTS", [])
+
+            if url_has_allowed_host_and_scheme(
+                url=next_url,
+                allowed_hosts={request.get_host(), *allowed_redirect_hosts},
+                require_https=not settings.DEBUG,  # allow http in dev, require https in prod
+            ):
+                return redirect(next_url)
+            else:
+                logging.warning(
+                    f"Blocked suspicious redirect attempt from user {authenticated_user.username} "
+                    f"to {next_url} from {request.META.get('HTTP_REFERER', 'unknown')}"
+                )
+                return HttpResponseBadRequest("Invalid redirect URL")
         return login_redirect(request)
     context = {"form": form, "title": _("Log in")}
     context.update(extra_context or {})

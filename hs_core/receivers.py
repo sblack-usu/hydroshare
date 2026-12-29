@@ -1,16 +1,18 @@
 """Signal receivers for the hs_core app."""
+from django.apps import apps
 from django.contrib.auth.models import User
-from django.db.models.signals import post_save, pre_delete
+from django.db.models.signals import post_save, pre_delete, post_delete
 from django.dispatch import receiver
-from django_irods.storage import IrodsStorage
+from hs_access_control.models.resource import ResourceAccess
 from hs_core.signals import pre_metadata_element_create, pre_metadata_element_update, \
     pre_delete_resource, post_add_geofeature_aggregation, post_add_generic_aggregation, \
     post_add_netcdf_aggregation, post_add_raster_aggregation, post_add_timeseries_aggregation, \
     post_add_reftimeseries_aggregation, post_remove_file_aggregation, post_raccess_change, \
     post_delete_file_from_resource, post_add_csv_aggregation
 from hs_core.tasks import update_web_services
-from hs_core.models import BaseResource, Creator, Contributor, Party
+from hs_core.models import BaseResource, Creator, Contributor, Party, AbstractMetaDataElement, Relation
 from django.conf import settings
+
 from .forms import SubjectsForm, AbstractValidationForm, CreatorValidationForm, \
     ContributorValidationForm, RelationValidationForm, RightsValidationForm, \
     LanguageValidationForm, ValidDateValidationForm, FundingAgencyValidationForm, \
@@ -213,8 +215,6 @@ def hs_update_web_services(sender, **kwargs):
 def pre_delete_user_handler(sender, instance, **kwargs):
     # before delete the user, update the quota holder for all of the user's resources
     user = instance
-    istorage = IrodsStorage()
-    istorage.delete_bucket(user.username)
     for res in BaseResource.objects.filter(quota_holder=user):
         other_owners = None
         if hasattr(res, 'raccess') and res.raccess is not None:
@@ -226,3 +226,93 @@ def pre_delete_user_handler(sender, instance, **kwargs):
                                                                                   user.username))
             res.quota_holder = None
         res.save()
+
+
+@receiver(post_save, sender=ResourceAccess)
+def resource_access_post_save_handler(sender, instance, **kwargs):
+    """Update status in cached metadata when resource sharing
+    status (public, discoverable, published, shareable) changes"""
+
+    resource = instance.resource
+    # when making a copy of a resource, the copy resource may not have raccess attribute when
+    # the post_save signal is sent for ResourceAccess
+    if resource is not None and hasattr(resource, 'raccess') and resource.raccess is not None:
+        try:
+            resource.update_cached_metadata_field('status', update_modified_date=True)
+        except Exception as ex:
+            logger.error(f"Error updating status in cached metadata for resource {resource.short_id}: {str(ex)}")
+
+        try:
+            resource.write_django_metadata_json_files()
+        except Exception as ex:
+            logger.error(f"Error writing user metadata json file for resource {resource.short_id}: {str(ex)}")
+
+
+@receiver(post_save)
+def metadata_element_saved(sender, instance, **kwargs):
+    if isinstance(instance, AbstractMetaDataElement):
+        if hasattr(instance, 'metadata') and instance.metadata is not None:
+            if hasattr(instance.metadata, 'resource') and instance.metadata.resource is not None:
+                resource = instance.metadata.resource
+                meta_field_name = instance.__class__.__name__.lower()
+
+                # Don't update modified date for system-managed relation types (hasPart, isPartOf, etc.)
+                relation_type = instance.type if isinstance(instance, Relation) else None
+                update_modified_date = (
+                    relation_type is None
+                    or relation_type not in {r.value for r in Relation.NOT_USER_EDITABLE}
+                )
+
+                try:
+                    resource.update_cached_metadata_field(meta_field_name, update_modified_date=update_modified_date)
+                except Exception as ex:
+                    # NOTE: The error may not be related to the field that is logged here as
+                    # we update other fields that might be missing in the cache as part of caching the specified field
+                    err_msg = f"Error updating cached metadata:{meta_field_name} for resource " \
+                              f"{resource.short_id}: {str(ex)}"
+                    logger.error(err_msg)
+                    print(err_msg)
+
+                try:
+                    resource.write_django_metadata_json_files()
+                except Exception as ex:
+                    logger.error(f"Error writing user metadata json file for resource {resource.short_id}: {str(ex)}")
+
+
+def metadata_element_deleted(sender, instance, **kwargs):
+    if isinstance(instance, AbstractMetaDataElement):
+        if hasattr(instance, 'metadata') and instance.metadata is not None:
+            if hasattr(instance.metadata, 'resource') and instance.metadata.resource is not None:
+                resource = instance.metadata.resource
+                meta_field_name = instance.__class__.__name__.lower()
+
+                # Don't update modified date for system-managed relation types (hasPart, isPartOf, etc.)
+                relation_type = instance.type if isinstance(instance, Relation) else None
+                update_modified_date = (
+                    relation_type is None
+                    or relation_type not in {r.value for r in Relation.NOT_USER_EDITABLE}
+                )
+
+                try:
+                    resource.update_cached_metadata_field(meta_field_name, update_modified_date=update_modified_date)
+                except Exception as ex:
+                    logger.error(f"Error updating cached metadata for resource {resource.short_id}: {str(ex)}")
+                    # NOTE: The error may not be related to the field that is logged here as
+                    # we update other fields that might be missing in the cache as part of caching the specified field
+                    err_msg = f"Error updating cached metadata:{meta_field_name} for resource " \
+                              f"{resource.short_id}: {str(ex)}"
+                    logger.error(err_msg)
+                    print(err_msg)
+                try:
+                    resource.write_django_metadata_json_files()
+                except Exception as ex:
+                    logger.error(f"Error writing user metadata json file for resource {resource.short_id}: {str(ex)}")
+
+
+# Connect only for AbstractMetaDataElement subclasses rather than registering a sender-less
+# receiver. A sender-less receiver makes Django treat every model as having delete listeners,
+# which disables the fast-delete path and forces QuerySet.delete() to load every matching row into
+# memory. This module is imported from AppConfig.ready(), so all models are registered by now.
+for _model in apps.get_models():
+    if issubclass(_model, AbstractMetaDataElement):
+        post_delete.connect(metadata_element_deleted, sender=_model)

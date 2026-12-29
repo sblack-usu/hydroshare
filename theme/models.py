@@ -6,10 +6,11 @@ from django.utils import timezone
 from django.dispatch import receiver
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import models
 from django.forms import ModelForm
 from django.contrib.postgres.fields import ArrayField
-from django.db.models.signals import pre_save
+from django.db.models.signals import pre_save, post_save
 from django.template import RequestContext, Template, TemplateSyntaxError
 from django.utils.translation import gettext_lazy as _
 from django.utils.html import strip_tags
@@ -189,23 +190,13 @@ class IconBox(Orderable):
 
 class QuotaMessage(models.Model):
     # warning_content_prepend prepends the content to form a warning message to be emailed to the
-    # user and displayed when the user is logged in; grace_period_cotent_prepend prepends the
-    # content when over quota within grace period and less than 125% of hard limit quota;
+    # user and displayed when the user is logged in;
     # enforce_content_prepend prepends the content to form an enforcement message to inform users
-    # after grace period or when they are over hard limit quota
+    # when they are over hard limit quota
     warning_content_prepend = models.TextField(
         default="Once your quota reaches 100% you will no "
         "longer be able to create new resources in "
         "HydroShare. "
-    )
-    grace_period_content_prepend = models.TextField(
-        default="You have exceeded your HydroShare "
-        "quota. You have a "
-        "grace period until {cut_off_date} to "
-        "reduce your use to below your quota, "
-        "or to acquire additional quota, after "
-        "which you will no longer be able to "
-        "create new resources in HydroShare. "
     )
     enforce_content_prepend = models.TextField(
         default="You can not take further action "
@@ -226,22 +217,14 @@ class QuotaMessage(models.Model):
     # quota soft limit percent value for starting to show quota usage warning. Default is 80%
     soft_limit_percent = models.IntegerField(default=80)
     # quota hard limit percent value for hard quota enforcement. Default is 125%
-    hard_limit_percent = models.IntegerField(default=125)
-    # percent that published resources should count toward quota
-    # Default=0 -> published resources aren't counted toward quota
     published_resource_percent = models.IntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(100)],
         default=0)
-    # grace period, default is 7 days
-    grace_period = models.IntegerField(default=7)
-    # whether to enforce quota or not. Default is False, which can be changed to true from
-    # admin panel when needed
-    enforce_quota = models.BooleanField(default=False)
 
 
 class UserQuota(models.Model):
     # ForeignKey relationship makes it possible to associate multiple UserQuota models to
-    # a User with each UserQuota model defining quota for a set of iRODS zones. By default,
+    # a User with each UserQuota model defining quota for a set of S3 zones. By default,
     # the UserQuota model instance defines quota in hydroshareZone,
     # categorized as hydroshare in zone field in UserQuota model, however,
     # another UserQuota model instance could be defined in a third-party federated zone as needed.
@@ -254,90 +237,86 @@ class UserQuota(models.Model):
         related_query_name="quotas",
     )
 
-    allocated_value = models.FloatField(default=20)
-    unit = models.CharField(max_length=10, default="GB")
+    UNIT_CHOICES = (("B", "B"), ("MB", "MB"), ("GB", "GB"), ("TB", "TB"))
+
+    allocated_value = models.FloatField(validators=[MinValueValidator(0)], default=20)
+    unit = models.CharField(max_length=10, choices=UNIT_CHOICES, default="GB")
     zone = models.CharField(max_length=100, default="hydroshare")
-    # grace_period_ends to be quota-enforced. Default is None meaning the user is below
-    # soft quota limit and thus grace period has not started. When today=grace_period_ends, quota
-    # enforcement takes place
-    grace_period_ends = models.DateField(verbose_name='Grace Period Ends',
-                                         null=True,
-                                         blank=True,
-                                         help_text='The date that Grace Period will end for this User Quota',
-                                         default=None)
+    exceeded = models.BooleanField(default=False)
+
+    required_community_membership = models.ForeignKey(
+        'hs_access_control.Community',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='restricted_user_quotas',
+    )
+
+    required_community_membership = models.ForeignKey(
+        'hs_access_control.Community',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='restricted_user_quotas',
+    )
 
     class Meta:
         verbose_name = _("User quota")
         verbose_name_plural = _("User quotas")
         unique_together = ("user", "zone")
 
+    def _convert_unit(self, unit):
+        if len(unit) == 2:
+            return f'{unit[0]}i{unit[1]}'
+        return unit
+
+    def save_allocated_value(self, allocated_value, unit):
+        """
+        Save the allocated value to the database.
+        """
+        self.allocated_value = allocated_value
+        self.unit = unit
+        self.save()
+
     @property
-    def data_zone_value(self):
+    def _data_zone_value(self):
+        """Allows easy mocking of the data zone value for testing purposes"""
         from hs_core.hydroshare.resource import get_data_zone_usage
         from hs_core.hydroshare.utils import convert_file_size_to_unit
         dz = get_data_zone_usage(self.user.username)
         return convert_file_size_to_unit(dz, self.unit)
 
     @property
+    def data_zone_value(self):
+        """Get the data zone value and update the exceeded status"""
+        data_zone_value = self._data_zone_value
+        self.exceeded = data_zone_value > self.allocated_value
+        self.save()
+        return data_zone_value
+
+    @property
     def used_percent(self):
         try:
-            return self.used_value * 100.0 / self.allocated_value
+            return self.data_zone_value * 100.0 / self.allocated_value
         except ZeroDivisionError:
             return float('inf')
 
     @property
     def remaining(self):
-        delta = self.allocated_value - self.used_value
+        delta = self.allocated_value - self.data_zone_value
         return delta if delta > 0 else 0
-
-    @property
-    def used_value(self):
-        dz = self.get_used_value_by_zone(refresh=False)
-        return dz
-
-    def get_used_value_by_zone(self, refresh=False):
-        """
-        Get the used value by zone.
-
-        Parameters:
-            refresh (bool): If True, refreshes the quota usage before returning the values.
-
-        Returns:
-            used value in the dataZone
-        """
-        from hs_core.hydroshare.resource import get_quota_usage
-
-        if refresh:
-            dz = get_quota_usage(self.user.username, False)
-        else:
-            dz = self.data_zone_value
-        return dz
 
     def add_to_used_value(self, size):
         """
-        return summation of used_value and pass in size in bytes. The returned value
+        return summation of data_zone_value and pass in size in bytes. The returned value
         is in unit specified by self.unit
         :param size: pass in size in bytes unit
-        :return: summation of self.used_value and pass in size, converted to the same self.unit
+        :return: summation of self.data_zone_value and pass in size, converted to the same self.unit
         """
         from hs_core.hydroshare.utils import convert_file_size_to_unit
 
-        return self.used_value + convert_file_size_to_unit(size, self.unit)
-
-    def start_grace_period(self, qmsg_days=7):
-        """
-        start grace period for this user quota
-        :param qmsg_days: number of days for grace period
-        """
-        self.grace_period_ends = datetime.date.today() + datetime.timedelta(days=qmsg_days)
-        self.save()
-
-    def reset_grace_period(self):
-        """
-        reset grace period for this user quota
-        """
-        self.grace_period_ends = None
-        self.save()
+        total_value = self.data_zone_value + convert_file_size_to_unit(size, self.unit)
+        return total_value
 
     def get_quota_data(self):
         """
@@ -350,30 +329,17 @@ class UserQuota(models.Model):
         if qmsg is None:
             qmsg = QuotaMessage.objects.create()
 
-        enforce_quota = qmsg.enforce_quota
         soft_limit = qmsg.soft_limit_percent
-        hard_limit = qmsg.hard_limit_percent
-        today = datetime.date.today()
-        grace = self.grace_period_ends
         allocated = self.allocated_value
         unit = self.unit
-        used = self.get_used_value_by_zone(refresh=False)
+        used = self.data_zone_value
         dzp = used * 100.0 / allocated
         percent = used * 100.0 / allocated
         remaining = allocated - used
 
-        if percent >= 100 and not grace:
-            # This would indicate that the grace period has not been set even though the user went over quota.
-            # This can only happen in a race condition where the quota microservice is still in the process of updating
-            self.start_grace_period(qmsg.grace_period)
-            grace = self.grace_period_ends
-            logger.error(f"User {self.user.username} went over quota but grace period was not set.")
-
         status = QuotaStatus.INFO
-        if percent >= hard_limit or (percent >= 100 and grace <= today):
+        if percent >= 100:
             status = QuotaStatus.ENFORCEMENT
-        elif percent >= 100 and grace > today:
-            status = QuotaStatus.GRACE_PERIOD
         elif percent >= soft_limit:
             status = QuotaStatus.WARNING
 
@@ -385,8 +351,6 @@ class UserQuota(models.Model):
                    "percent": percent if percent < 100 else 100,
                    "remaining": 0 if remaining < 0 else remaining,
                    "percent_over": 0 if percent < 100 else percent - 100,
-                   "grace_period_ends": grace,
-                   "enforce_quota": enforce_quota,
                    "status": status,
                    "qmsg": qmsg,
                    }
@@ -405,7 +369,6 @@ class UserQuota(models.Model):
         qmsg = quota_data["qmsg"]
         allocated = quota_data["allocated"]
         used = quota_data["used"]
-        grace = quota_data["grace_period_ends"]
         quota_status = quota_data["status"]
         percent = used * 100.0 / allocated
         rounded_percent = round(percent, 2)
@@ -422,18 +385,6 @@ class UserQuota(models.Model):
                                                   allocated=self.allocated_value,
                                                   zone=self.zone,
                                                   percent=rounded_percent)
-        elif quota_status == QuotaStatus.GRACE_PERIOD:
-            # return quota grace period message
-            if include_quota_usage_info:
-                msg_template_str = f'{qmsg.grace_period_content_prepend} {qmsg.quota_usage_info} {qmsg.content}\n'
-            else:
-                msg_template_str = f'{qmsg.grace_period_content_prepend} {qmsg.content}\n'
-            return_msg += msg_template_str.format(used=rounded_used_val,
-                                                  unit=self.unit,
-                                                  allocated=self.allocated_value,
-                                                  zone=self.zone,
-                                                  percent=rounded_percent,
-                                                  cut_off_date=grace)
         elif quota_status == QuotaStatus.WARNING:
             # return quota warning message
             if include_quota_usage_info:
@@ -594,7 +545,32 @@ class UserProfile(models.Model):
 
     email_opt_out = models.BooleanField(default=False)
 
-    _bucket_name = models.CharField(max_length=63, null=True)
+    _bucket_name = models.CharField(max_length=63, null=True, editable=False, unique=True)
+
+    def __init__(self, *args, **kwargs):
+        '''We set the _bucket_name during user creation
+        However we only create the bucket once the user has a resource
+        '''
+        super().__init__(*args, **kwargs)
+
+    def _assign_bucket_name(self):
+        '''Assign a bucket name to the user profile
+        The bucket name is derived from the user's username
+        '''
+        safe_username = re.sub(r"[^A-Za-z0-9\.-]", "", self.user.username.lower())
+        # limit the length to 60 characters (max length for a bucket name is 63 characters)
+        base_safe_username = safe_username[:60].strip()
+        safe_username = base_safe_username
+        # there is a small chance a bucket name exists for another user with the safe_username transformation
+        # in that case, we append a unique number to the bucket name
+        id_number = 1
+        if len(safe_username) < 3:
+            # ensures a minimum character count of 3 for the bucket name
+            safe_username = f"{safe_username}-{id_number}"
+        while UserProfile.objects.filter(_bucket_name=safe_username).exclude(id=self.id).exists():
+            safe_username = f"{base_safe_username}-{id_number}"
+            id_number += 1
+        self._bucket_name = safe_username
 
     @property
     def profile_is_missing(self):
@@ -609,22 +585,6 @@ class UserProfile(models.Model):
 
     @property
     def bucket_name(self):
-        if not self._bucket_name:
-            safe_username = re.sub(r"[^A-Za-z0-9\.-]", "", self.user.username.lower())
-            # limit the length to 60 characters (max length for a bucket name is 63 characters)
-            base_safe_username = safe_username[:60].strip()
-            safe_username = base_safe_username
-            # there is a small chance a bucket name exists for another user with the safe_username transformation
-            # in that case, we append a unique number to the bucket name
-            id_number = 1
-            if len(safe_username) < 3:
-                # ensures a minimum character count of 3 for the bucket name
-                safe_username = f"{safe_username}-{id_number}"
-            while UserProfile.objects.filter(_bucket_name=safe_username).exists():
-                safe_username = f"{base_safe_username}-{id_number}"
-                id_number += 1
-            self._bucket_name = safe_username
-            self.save()
         return self._bucket_name
 
 
@@ -692,10 +652,11 @@ def update_user_quota_on_quota_request(sender, instance, **kwargs):
 
     try:
         qr = QuotaRequest.objects.select_related("quota").get(pk=instance.pk)
-        qr.quota.allocated_value += qr.storage
-
-        # approving a quota request will also reset the grace period
-        # this is done by the reset_grace_period_on_allocation_change signal
+        new_storage_amount = qr.storage
+        if qr.quota.unit != "GB":
+            from hs_core.hydroshare.utils import convert_file_size_to_unit
+            new_storage_amount = convert_file_size_to_unit(qr.storage, qr.quota.unit, "GB")
+        qr.quota.save_allocated_value(qr.quota.allocated_value + new_storage_amount, qr.quota.unit)
 
         qr.quota.save()
         qr.notify_user_of_quota_action()
@@ -705,37 +666,11 @@ def update_user_quota_on_quota_request(sender, instance, **kwargs):
         )
 
 
-@receiver(models.signals.pre_save, sender=UserQuota)
-def reset_grace_period_on_allocation_change(sender, instance, **kwargs):
+@receiver(post_save, sender=SiteConfiguration)
+def clear_site_configuration_cache(sender, instance, **kwargs):
     """
-    Reset the pending UserQuota grace period when the allocated_value is modified in the UserQuota
+    Clear the cached SiteConfiguration when it is saved.
     """
-    if instance.id is None:  # new object will be created
-        pass
-    else:
-        previous = UserQuota.objects.get(id=instance.id)
-        if previous.allocated_value != instance.allocated_value:
-            # allocated_value is being updated
-            instance.grace_period_ends = None
-
-
-@receiver(models.signals.pre_save, sender=QuotaMessage)
-def update_user_quota_on_grace_period_change(sender, instance, **kwargs):
-    """
-    Adjust the pending UserQuota grace periods when the grace period setting is modified in the QuotaMessage
-    """
-    if instance.id is None:  # new object will be created
-        pass
-    else:
-        previous = QuotaMessage.objects.get(id=instance.id)
-        if previous.grace_period != instance.grace_period:
-            # grace_period is being updated
-            grace_delta = instance.grace_period - previous.grace_period
-            cuttoff_date = datetime.date.today()
-            if grace_delta < 0:
-                # we don't want to force pending quotas "into the past"
-                cuttoff_date = datetime.date.today() - datetime.timedelta(days=grace_delta)
-            pending_quotas = UserQuota.objects.filter(grace_period_ends__gt=cuttoff_date)
-            # add grace_delta to each of the pending grace periods
-            pending_quotas.update(grace_period_ends=models.F('grace_period_ends')
-                                  + datetime.timedelta(days=grace_delta))
+    cache_key = f"site_conf_{instance.site_id}"
+    cache.delete(cache_key)
+    print(">> Cleared cached site conf")

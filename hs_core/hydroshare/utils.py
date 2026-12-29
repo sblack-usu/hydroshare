@@ -1,8 +1,10 @@
 import asyncio
 import copy
+from functools import lru_cache
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import tempfile
 import urllib
@@ -11,25 +13,26 @@ from urllib.request import pathname2url, url2pathname
 from uuid import uuid4
 
 import aiohttp
+import probablepeople
 from asgiref.sync import sync_to_async
-from datetime import date
 from django.apps import apps
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.files import File
-from django.core.files.storage import DefaultStorage
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import URLValidator, validate_email
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.timezone import now
 from mezzanine.conf import settings
+from nameparser import HumanName
 
-from django_irods.icommands import SessionException
-from django_irods.storage import IrodsStorage
+from django_s3.exceptions import SessionException
+from django_s3.storage import S3Storage
 from hs_access_control.models.community import Community
 from hs_access_control.models.privilege import PrivilegeCodes
 from hs_core.hydroshare.hs_bagit import create_bag_metadata_files
+from hs_core.exceptions import ResourceFileValidationException, ResourceFileSizeException, QuotaException
 from hs_core.models import AbstractResource, BaseResource, GeospatialRelation, ResourceFile
 from hs_core.signals import post_create_resource, pre_add_files_to_resource, pre_create_resource
 from theme.models import QuotaMessage
@@ -37,26 +40,7 @@ from theme.models import QuotaMessage
 logger = logging.getLogger(__name__)
 
 
-class ResourceFileSizeException(Exception):
-    pass
-
-
-class ResourceFileValidationException(Exception):
-    pass
-
-
-class QuotaException(Exception):
-    pass
-
-
-class ResourceCopyException(Exception):
-    pass
-
-
-class ResourceVersioningException(Exception):
-    pass
-
-
+@lru_cache(maxsize=1)
 def get_resource_types():
     resource_types = []
     for model in apps.get_models():
@@ -66,6 +50,7 @@ def get_resource_types():
     return resource_types
 
 
+@lru_cache(maxsize=1)
 def get_content_types():
     content_types = []
     from hs_file_types.models.base import AbstractLogicalFile
@@ -177,21 +162,21 @@ def community_from_id(community):
 
 
 # TODO: make the local cache file (and cleanup) part of ResourceFile state?
-def get_file_from_irods(resource, file_path, temp_dir=None):
+def get_file_from_s3(resource, file_path, temp_dir=None):
     """
-    Copy the file (given by file_path) from iRODS (local or federated zone)
+    Copy the file (given by file_path) from S3
     over to django (temp directory) which is
     necessary for manipulating the file (e.g. metadata extraction, zipping etc.).
     Note: The caller is responsible for cleaning the temp directory
 
     :param  resource: an instance of CompositeResource
-    :param  file_path: storage path (absolute path) of a file in iRODS
+    :param  file_path: storage path (absolute path) of a file in S3
     :param  temp_dir: (optional) existing temp directory to which the file will be copied from
-    irods. If temp_dir is None then a new temporary directory will be created.
+    S3. If temp_dir is None then a new temporary directory will be created.
     :return: path of the copied file
     """
 
-    istorage = resource.get_irods_storage()
+    istorage = resource.get_s3_storage()
 
     file_name = os.path.basename(file_path)
 
@@ -222,17 +207,16 @@ def get_temp_dir():
 
 
 # TODO: should be ResourceFile.replace
-def replace_resource_file_on_irods(new_file, original_resource_file, user):
+def replace_resource_file_on_s3(new_file, original_resource_file, user):
     """
-    Replaces the specified resource file with file (new_file) by copying to iRODS
-    (local or federated zone)
-    :param new_file: file path for the file to be copied to iRODS
+    Replaces the specified resource file with file (new_file) by copying to S3
+    :param new_file: file path for the file to be copied to S3
     :param original_resource_file: an instance of ResourceFile that is to be replaced
     :param user: user who is replacing the resource file.
     :return:
     """
     ori_res = original_resource_file.resource
-    istorage = ori_res.get_irods_storage()
+    istorage = ori_res.get_s3_storage()
     ori_storage_path = original_resource_file.storage_path
 
     # Note: this doesn't update metadata at all.
@@ -282,7 +266,7 @@ def get_resource_file_by_id(resource, file_id):
 def copy_resource_files_and_AVUs(src_res_id, dest_res_id):
     """
     Copy resource files and AVUs from source resource to target resource including both
-    on iRODS storage and on Django database
+    on S3 storage and on Django database
     :param src_res_id: source resource uuid
     :param dest_res_id: target resource uuid
     :return:
@@ -293,7 +277,7 @@ def copy_resource_files_and_AVUs(src_res_id, dest_res_id):
 
     # This makes the assumption that the destination is in the same exact zone.
     # Also, bags and similar attached files are not copied.
-    istorage = src_res.get_irods_storage()
+    istorage = src_res.get_s3_storage()
 
     # This makes an exact copy of all physical files.
     src_files = os.path.join(src_res.root_path, 'data', 'contents')
@@ -511,7 +495,7 @@ def resource_modified(resource, by_user, overwrite_bag=True):
     if overwrite_bag:
         create_bag_metadata_files(resource)
 
-    # set bag_modified-true AVU pair for the modified resource in iRODS to indicate
+    # set bag_modified-true AVU pair for the modified resource in S3 to indicate
     # the resource is modified for on-demand bagging.
     set_dirty_bag_flag(resource)
 
@@ -522,7 +506,7 @@ def resource_modified(resource, by_user, overwrite_bag=True):
 # TODO: should be part of BaseResource
 def set_dirty_bag_flag(resource):
     """
-    Set bag_modified=true AVU pair for the modified resource in iRODS
+    Set bag_modified=true AVU pair for the modified resource in S3
     to indicate that the resource is modified for on-demand bagging.
 
     set metadata_dirty (AVU) to 'true' to indicate that metadata has been modified for the
@@ -534,7 +518,7 @@ def set_dirty_bag_flag(resource):
     """
     res_coll = resource.root_path
 
-    istorage = resource.get_irods_storage()
+    istorage = resource.get_s3_storage()
     res_coll = resource.root_path
     istorage.setAVU(res_coll, "bag_modified", "true")
     istorage.setAVU(res_coll, "metadata_dirty", "true")
@@ -562,6 +546,14 @@ def current_site_url():
     if port:
         url += ':%s' % port
     return url
+
+
+def request_site_url(request):
+    """Returns the fully qualified URL (no trailing slash) for the current site, using the
+    scheme (http or https) that the request arrived with."""
+    from django.contrib.sites.models import Site
+    scheme = 'https' if request.is_secure() else 'http'
+    return '%s://%s' % (scheme, Site.objects.get_current().domain)
 
 
 def get_file_mime_type(file_name):
@@ -617,11 +609,11 @@ def convert_file_size_to_unit(size, to_unit, from_unit='B'):
     :param from_unit: should be one of the five: 'B', 'KB', 'MB', 'GB', or 'TB'
     :return: the size converted to the pass-in unit
     """
-    unit = to_unit.lower()
-    if unit not in ('kb', 'mb', 'gb', 'tb'):
-        raise ValidationError('Pass-in unit for file size conversion must be one of KB, MB, GB, '
-                              'or TB')
-    from_unit = from_unit.lower()
+    unit = to_unit.lower().replace("i", "")
+    if unit not in ('b', 'kb', 'mb', 'gb', 'tb'):
+        raise ValidationError(f'Pass-in unit for file size conversion must be one of B, KB, MB, GB, '
+                              f'or TB, you supplied {to_unit}')
+    from_unit = from_unit.lower().replace("i", "")
     if from_unit not in ('b', 'kb', 'mb', 'gb', 'tb'):
         raise ValidationError('Starting unit for file size conversion must be one of B, KB, MB, GB, '
                               'or TB')
@@ -640,6 +632,8 @@ def convert_file_size_to_unit(size, to_unit, from_unit='B'):
 
     # Now convert to the pass-in unit
     factor = 1024.0
+    if unit == 'b':
+        return size
     kbsize = size / factor
     if unit == 'kb':
         return kbsize
@@ -674,30 +668,25 @@ def validate_user_quota(user_or_username, size):
         user = None
 
     if user:
-        # validate it is within quota hard limit
-        uq = user.quotas.filter(zone='hydroshare').first()
+        uq = user.quotas.filter().first()
+
         if uq:
             if not QuotaMessage.objects.exists():
                 QuotaMessage.objects.create()
             qmsg = QuotaMessage.objects.first()
-            enforce_flag = qmsg.enforce_quota
-            if enforce_flag:
-                hard_limit = qmsg.hard_limit_percent
-                used_size = uq.add_to_used_value(size)
-                used_percent = uq.used_percent
+            used_size = uq.add_to_used_value(size)
+            if used_size >= uq.allocated_value:
+                used_percent = used_size / uq.allocated_value * 100
                 rounded_percent = round(used_percent, 2)
                 rounded_used_val = round(used_size, 4)
-                grace_ends = uq.grace_period_ends
-                past_grace_period = grace_ends < date.today() if grace_ends else False
-                if used_percent >= hard_limit or past_grace_period:
-                    msg_template_str = '{}{}\n\n'.format(qmsg.enforce_content_prepend,
-                                                         qmsg.content)
-                    msg_str = msg_template_str.format(used=rounded_used_val,
-                                                      unit=uq.unit,
-                                                      allocated=uq.allocated_value,
-                                                      zone=uq.zone,
-                                                      percent=rounded_percent)
-                    raise QuotaException(msg_str)
+                msg_template_str = '{}{}\n\n'.format(qmsg.enforce_content_prepend,
+                                                     qmsg.content)
+                msg_str = msg_template_str.format(used=rounded_used_val,
+                                                  unit=uq.unit,
+                                                  allocated=uq.allocated_value,
+                                                  zone=uq.zone,
+                                                  percent=rounded_percent)
+                raise QuotaException(msg_str)
 
 
 def get_remaining_user_quota(user_or_username, units='MB'):
@@ -719,16 +708,13 @@ def get_remaining_user_quota(user_or_username, units='MB'):
         user = None
 
     if user and user.is_active:
-        uq = user.quotas.filter(zone='hydroshare').first()
+        uq = user.quotas.filter().first()
         if not uq:
             # create a quota object for the user
-            uq = user.quotas.create(zone='hydroshare')
-        qmsg = QuotaMessage.objects.first()
-        enforce_flag = qmsg.enforce_quota
-        if enforce_flag:
-            remaining = uq.allocated_value - uq.used_value
-            remaining = convert_file_size_to_unit(remaining, to_unit=units, from_unit=uq.unit) or 0
-            return max(remaining, 0)
+            uq = user.quotas.create()
+        remaining = uq.allocated_value - uq.data_zone_value
+        remaining = convert_file_size_to_unit(remaining, to_unit=units, from_unit=uq.unit) or 0
+        return max(remaining, 0)
     return None
 
 
@@ -946,21 +932,19 @@ def add_file_to_resource(resource, f, folder='', source_name='',
     :param  resource: Resource to which file should be added
     :param  f: File-like object to add to a resource
     :param  folder: folder at which the file will live
-    :param  source_name: the logical file name of the resource content file for
-                        federated iRODS resource or the federated zone name;
+    :param  source_name: the logical file name of the resource content file;
                         By default, it is empty. A non-empty value indicates
-                        the file needs to be added into the federated zone, either
+                        the file needs to be added, either
                         from local disk where f holds the uploaded file from local
-                        disk, or from the federated zone directly where f is empty
-                        but source_name has the whole data object
-                        iRODS path in the federated zone
+                        disk, or from the storage directly where f is empty
+                        but source_name has the whole data object S3 path
     :param  check_target_folder: if true and the resource is a composite resource then uploading
     a file to the specified folder will be validated before adding the file to the resource
     :param  add_to_aggregation: if true and the resource is a composite resource then the file
     being added to the resource also will be added to a fileset aggregation if such an aggregation
     exists in the file path
     :param  user: user who is adding file to the resource
-    :param  save_file_system_metadata: if True, file system metadata will be retrieved from iRODS and saved in DB
+    :param  save_file_system_metadata: if True, file system metadata will be retrieved from S3 and saved in DB
     :return: The identifier of the ResourceFile added.
     """
 
@@ -994,7 +978,7 @@ def add_file_to_resource(resource, f, folder='', source_name='',
 
     elif source_name:
         try:
-            # create from existing iRODS file
+            # create from existing S3 file
             ret = ResourceFile.create(resource, file=None, folder=folder, source=source_name)
         except SessionException as ex:
             try:
@@ -1056,7 +1040,7 @@ class ZipContents(object):
 
 
 def get_file_storage():
-    return IrodsStorage() if getattr(settings, 'USE_IRODS', False) else DefaultStorage()
+    return S3Storage()
 
 
 def resolve_request(request):
@@ -1159,3 +1143,75 @@ def decode_resource_url(url):
     url_encoded_path = url2pathname(parsed_url.path)
     encoded_url = parsed_url._replace(path=url_encoded_path).geturl()
     return encoded_url
+
+
+def normalize_name(name):
+    """
+    Normalize a name for sorting and indexing.
+
+    This uses two powerful python libraries for differing reasons.
+
+    `probablepeople` contains a discriminator between company and person names.
+    This is used to determine whether to parse into last, first, middle or to
+    leave the name alone.
+
+    However, the actual name parser in `probablepeople` is unnecessarily complex,
+    so that strings that it determines to be human names are parsed instead by
+    the simpler `nameparser`.
+
+    """
+    sname = name.strip()  # remove leading and trailing spaces
+
+    # Recognizer tends to mistake concatenated initials for Corporation name.
+    # Pad potential initials with spaces before running recognizer
+    # For any character A-Z followed by "." and another character A-Z, add a space after the first.
+    # (?=[A-Z]) means to find A-Z after the match string but not match it.
+    nname = re.sub("(?P<thing>[A-Z]\\.)(?=[A-Z])", "\\g<thing> ", sname)
+
+    try:
+        # probablepeople doesn't understand utf-8 encoding. Hand it pure unicode.
+        _, type = probablepeople.tag(nname)  # discard parser result
+    except probablepeople.RepeatedLabelError:  # if it can't understand the name, it's foreign
+        type = 'Unknown'
+
+    if type == 'Corporation':
+        return sname  # do not parse and reorder company names
+
+    # special case for capitalization: flag as corporation
+    if (re.compile("[A-Z][A-Z]").match(sname)):
+        return sname
+
+    # treat anything else as a human name
+    nameparts = HumanName(nname)
+    normalized = ""
+    if nameparts.last:
+        normalized = nameparts.last
+
+    if nameparts.suffix:
+        if not normalized:
+            normalized = nameparts.suffix
+        else:
+            normalized = normalized + ' ' + nameparts.suffix
+
+    if normalized:
+        normalized = normalized + ','
+
+    if nameparts.title:
+        if not normalized:
+            normalized = nameparts.title
+        else:
+            normalized = normalized + ' ' + nameparts.title
+
+    if nameparts.first:
+        if not normalized:
+            normalized = nameparts.first
+        else:
+            normalized = normalized + ' ' + nameparts.first
+
+    if nameparts.middle:
+        if not normalized:
+            normalized = nameparts.middle
+        else:
+            normalized = ' ' + normalized + ' ' + nameparts.middle
+
+    return normalized.strip()

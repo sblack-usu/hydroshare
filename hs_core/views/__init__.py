@@ -15,9 +15,10 @@ from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.mail import send_mail
 from django.db import Error, IntegrityError
-from django.db.models import Q
+from django.db.models import Q, F
 from django.forms.models import model_to_dict
 from django.http import (
+    HttpRequest,
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseForbidden,
@@ -35,9 +36,11 @@ from mezzanine.pages.page_processors import processor_for
 from mezzanine.utils.email import send_mail_template, subject_template
 from rest_framework import status
 from rest_framework.decorators import api_view
+from rest_framework.exceptions import NotFound
 from sorl.thumbnail import ImageField as ThumbnailImageField, get_thumbnail
 
-from django_irods.icommands import SessionException
+from django_s3.exceptions import SessionException
+from django_s3.storage import S3Storage
 from hs_access_control.emails import CommunityRequestEmailNotification
 from hs_access_control.enums import CommunityRequestEvents
 from hs_access_control.forms import RequestNewCommunityForm, UpdateCommunityForm
@@ -47,12 +50,14 @@ from hs_access_control.views import community_json, group_community_request_json
 from hs_core import hydroshare
 from hs_core import signals
 from hs_core.enums import RelationTypes
+from hs_core.exceptions import ResourceCopyException, ResourceVersioningException
 from hs_core.hydroshare.resource import (
     METADATA_STATUS_INSUFFICIENT,
     METADATA_STATUS_SUFFICIENT,
     update_quota_usage as update_quota_usage_utility,
+    update_doi_metadata_with_datacite
 )
-from hs_core.tasks import create_bag_by_irods, create_temp_zip
+from hs_core.tasks import create_bag_by_s3
 from hs_core.hydroshare.utils import (
     resolve_request,
     resource_modified,
@@ -258,10 +263,8 @@ def change_quota_holder(request, shortkey):
             new_holder_u.email,
             context=context,
         )
-    except PermissionDenied:
-        ajax_response_data[
-            "message"
-        ] = "You do not have permission to change the quota holder for this resource."
+    except PermissionDenied as exp:
+        ajax_response_data["message"] = str(exp)
         return JsonResponse(ajax_response_data)
     except hydroshare.utils.QuotaException as ex:
         msg = (
@@ -274,32 +277,6 @@ def change_quota_holder(request, shortkey):
 
     ajax_response_data["status"] = "success"
     return JsonResponse(ajax_response_data)
-
-
-@swagger_auto_schema(method="post", auto_schema=None)
-@api_view(["POST"])
-def update_quota_usage(request, username):
-    req_user = request.user
-    if req_user.username != settings.IRODS_SERVICE_ACCOUNT_USERNAME:
-        return HttpResponseForbidden(
-            "only iRODS service account is authorized to " "perform this action"
-        )
-    if not req_user.is_authenticated:
-        return HttpResponseForbidden("You are not authenticated to perform this action")
-
-    try:
-        _ = User.objects.get(username=username)
-    except User.DoesNotExist:
-        return HttpResponseBadRequest("user to update quota for is not valid")
-
-    try:
-        update_quota_usage_utility(username, notify_user=False)
-        return HttpResponse(
-            "quota for user {} has been updated".format(username), status=200
-        )
-    except ValidationError as ex:
-        err_msg = "quota for user {} failed to update: {}".format(username, str(ex))
-        return HttpResponse(err_msg, status=500)
 
 
 def extract_files_with_paths(request):
@@ -669,6 +646,8 @@ def add_metadata_element(request, shortkey, element_name, *args, **kwargs):
                 elif "errors" in response:
                     err_msg = err_msg.format(element_name, response["errors"])
 
+    update_doi_metadata_with_datacite(short_id=shortkey, element_name=element_name,
+                                      payload={element_name: request.POST.get("value", "")})
     if is_ajax(request):
         if is_add_success:
             res_public_status = "public" if res.raccess.public else "not public"
@@ -764,8 +743,10 @@ def update_metadata_element(
         element_id=element_id,
         request=request,
     )
+
     is_update_success = False
     err_msg = "Failed to update metadata element '{}'. {}."
+
     for receiver, response in handler_response:
         if "is_valid" in response:
             if response["is_valid"]:
@@ -805,6 +786,7 @@ def update_metadata_element(
             elif "errors" in response:
                 err_msg = err_msg.format(element_name, response["errors"])
 
+    update_doi_metadata_with_datacite(short_id=shortkey, element_name=element_name, payload=request.POST.dict())
     if is_ajax(request):
         if is_update_success:
             res_public_status = "public" if res.raccess.public else "not public"
@@ -859,56 +841,18 @@ def update_metadata_element(
 
 @swagger_auto_schema(method="get", auto_schema=None)
 @api_view(["GET"])
-def file_download_url_mapper(request, shortkey):
-    """maps the file URIs in resourcemap document to django_irods download view function"""
-    try:
-        res, _, _ = authorize(
-            request,
-            shortkey,
-            needed_permission=ACTION_TO_AUTHORIZE.VIEW_RESOURCE,
-            raises_exception=False,
-        )
-    except ObjectDoesNotExist:
-        return HttpResponse("resource not found", status=status.HTTP_404_NOT_FOUND)
-    except PermissionDenied:
-        return HttpResponse(
-            "access not authorized", status=status.HTTP_401_UNAUTHORIZED
-        )
-
+def file_download_url_mapper(request, shortkey, filepath):
+    """maps the file URIs in resourcemap document to django_s3 download view function"""
     path_split = request.path.split("/")[2:]  # strip /resource/
     public_file_path = "/".join(path_split)
     public_file_path = public_file_path.strip("/")
 
     zipped = True if request.GET.get("zipped", "false").lower() == "true" else False
-    aggregation = (
-        True if request.GET.get("aggregation", "false").lower() == "true" else False
-    )
+    aggregation = request.GET.get("aggregation", "false").lower() == "true"
 
-    istorage = res.get_irods_storage()
-    if istorage.isDir(public_file_path):
-        zipped = True
-    aggregation_name = None
-    if aggregation:
-        aggregation_name = public_file_path.split("/")[-1]
-        zipped = True
-    if zipped:
-        zip_path = f"tmp/{uuid.uuid4()}.zip"
-        user_id = get_task_user_id(request)
-        is_single_file = istorage.exists(public_file_path)
-        task = create_temp_zip.apply_async((res.short_id, public_file_path, zip_path, aggregation_name, is_single_file))
-        api_request = request.META.get('CSRF_COOKIE', None) is None
-        if api_request:
-            return JsonResponse({
-                'zip_status': 'Not ready',
-                'task_id': task.task_id,
-                'download_path': zip_path})
-        else:
-            # return status to the task notification App AJAX call
-            task_dict = get_or_create_task_notification(
-                task.task_id, name='zip download', payload=zip_path, username=user_id)
-            return JsonResponse(task_dict)
+    istorage = S3Storage()
     return HttpResponseRedirect(
-        istorage.url(public_file_path)
+        istorage.url(public_file_path, zipped=zipped, aggregation=aggregation)
     )
 
 
@@ -924,7 +868,59 @@ def delete_metadata_element(
     res.update_public_and_discoverable()
     resource_modified(res, request.user, overwrite_bag=False)
     request.session["resource-mode"] = "edit"
+
+    update_doi_metadata_with_datacite(short_id=shortkey, element_name=element_name, payload={})
     return HttpResponseRedirect(request.headers["referer"])
+
+
+@login_required
+def delete_resource_coverage(request: HttpRequest, resource_id: str, coverage_type: str, **kwargs) -> JsonResponse:
+    """Deletes resource coverage
+    :param  request: an instance of HttpRequest
+    :param  resource_id: id of resource for which coverage needs to be deleted
+    :param  coverage_type: a value of either temporal or spatial
+    :return an instance of JsonResponse type
+    """
+    resource, authorized, _ = authorize(
+        request,
+        resource_id,
+        needed_permission=ACTION_TO_AUTHORIZE.EDIT_RESOURCE,
+        raises_exception=False,
+    )
+
+    error_response = {"status": "error"}
+    if not authorized:
+        err_msg = "Permission denied"
+        error_response["message"] = err_msg
+        return JsonResponse(error_response, status=status.HTTP_401_UNAUTHORIZED)
+
+    if resource.resource_type not in ["CompositeResource", "CollectionResource"]:
+        err_msg = "Coverage can be only be deleted for Composite and Collection type resources."
+        error_response["message"] = err_msg
+        return JsonResponse(error_response, status=status.HTTP_400_BAD_REQUEST)
+
+    coverage_type = coverage_type.lower()
+    if coverage_type not in ("temporal", "spatial"):
+        err_msg = f"Invalid coverage type {coverage_type} specified."
+        error_response["message"] = err_msg
+        return JsonResponse(error_response, status=status.HTTP_400_BAD_REQUEST)
+
+    resource.delete_coverage(coverage_type=coverage_type)
+    resource_modified(resource, request.user, overwrite_bag=False)
+    update_doi_metadata_with_datacite(short_id=resource_id, element_name="coverage", payload={})
+
+    response_data = {
+        "status": "success",
+        "message": f"Resource {coverage_type} coverage was deleted successfully."
+    }
+
+    coverage_dict = get_coverage_data_dict(resource, coverage_type)
+    if coverage_type == "spatial":
+        response_data["spatial_coverage"] = coverage_dict
+    else:
+        response_data["temporal_coverage"] = coverage_dict
+
+    return JsonResponse(response_data, status=status.HTTP_200_OK)
 
 
 def delete_author(request, shortkey, element_id, *args, **kwargs):
@@ -1018,10 +1014,7 @@ def delete_resource(request, shortkey, usertext, *args, **kwargs):
     if is_ajax(request):
         task_id = get_resource_delete_task(shortkey)
         if not task_id:
-            # make resource being deleted not discoverable to inform solr to remove this resource from solr index
-            # deletion of a discoverable resource corrupts SOLR.
-            # Fix by making the resource undiscoverable.
-            # This has the side-effect of deleting the resource from SOLR.
+            # make resource being deleted not discoverable trigger removal from search index
             res.set_discoverable(False)
             res.extra_data["to_be_deleted"] = True
             res.save()
@@ -1043,7 +1036,7 @@ def delete_resource(request, shortkey, usertext, *args, **kwargs):
         return JsonResponse(task_dict)
     else:
         try:
-            # make resource being deleted not discoverable to inform solr to remove this resource from solr index
+            # make resource being deleted not discoverable trigger removal from search index
             res.set_discoverable(False)
             hydroshare.delete_resource(shortkey, request_username=request.user.username)
             signals.pre_delete_resource.send(
@@ -1096,7 +1089,7 @@ def copy_resource(request, shortkey, *args, **kwargs):
                 shortkey, new_res_id=None, request_username=user.username
             )
             return HttpResponseRedirect(response_url)
-        except hydroshare.utils.ResourceCopyException as ex:
+        except ResourceCopyException as ex:
             messages.error(request, str(ex))
             request.session[
                 "resource_creation_error"
@@ -1161,7 +1154,7 @@ def create_new_version_resource(request, shortkey, *args, **kwargs):
         try:
             response_url = create_new_version_resource_task(shortkey, user.username)
             return HttpResponseRedirect(response_url)
-        except hydroshare.utils.ResourceVersioningException as ex:
+        except ResourceVersioningException as ex:
             messages.error(request, str(ex))
             request.session[
                 "resource_creation_error"
@@ -2222,7 +2215,7 @@ def act_on_group_membership_request(
 
 @login_required
 def get_file(request, *args, **kwargs):
-    from django_irods.icommands import Session as RodsSession
+    from django_s3.exceptions import Session as RodsSession
 
     name = kwargs["name"]
     session = RodsSession("./", "/usr/bin")
@@ -2330,7 +2323,7 @@ def hsapi_user_s3_authorization(request):
     logger.info(f"Checking {username} {bucket} {action}")
 
     # admin account for minio
-    if username == "minioadmin" or username == "cuahsi":
+    if username == "cuahsi":
         return JsonResponse({"result" : {"allow": True}})
     user: User = User.objects.get(username=username)
     # admin hydroshare account
@@ -2651,77 +2644,13 @@ class FindGroupsView(TemplateView):
         return super(FindGroupsView, self).dispatch(*args, **kwargs)
 
     def get_context_data(self, **kwargs):
+        gp_qs = Group.objects \
+            .filter(gaccess__active=True) \
+            .exclude(name="Hydroshare Author") \
+            .select_related("gaccess")
 
-        def get_groups_with_members(ugp_queryset):
-            group_seen = []
-            groups = []
-            for ugp in ugp_queryset:
-                if ugp.group.id not in group_seen:
-                    group = ugp.group
-                    group.members = []
-                    group_seen.append(group.id)
-                    groups.append(group)
-                else:
-                    group = groups[group_seen.index(ugp.group.id)]
-                if ugp.user.is_active:
-                    group.members.append(ugp.user)
-            groups = sorted(groups, key=lambda _group: _group.name)
-            return groups
-
-        if self.request.user.is_authenticated:
-            u = User.objects.get(pk=self.request.user.id)
-
-            gmr_waiting_owner_action = GroupMembershipRequest.objects \
-                .filter(request_from=u, group_to_join__gaccess__active=True, redeemed=False) \
-                .values_list("group_to_join__id", flat=True)
-
-            gmr_waiting_user_action = GroupMembershipRequest.objects \
-                .filter(invitation_to=u, group_to_join__gaccess__active=True, redeemed=False) \
-                .values_list("group_to_join__id", flat=True)
-
-            gmr_pending = GroupMembershipRequest.objects \
-                .filter(group_to_join__gaccess__active=True, redeemed=False) \
-                .filter(Q(request_from=u) | Q(invitation_to=u)).select_related("group_to_join")
-
-            ugp_qs = UserGroupPrivilege.objects \
-                .filter(group__gaccess__active=True) \
-                .exclude(group__name="Hydroshare Author") \
-                .select_related("group", "user", "group__gaccess", "user__userprofile")
-
-            # for ech group collect members of the group - not using 'group.gaccess.members'
-            # as this results in N+1 query
-            groups = get_groups_with_members(ugp_qs)
-            for g in groups:
-                g.is_user_member = u in g.members
-                g.join_request = None
-                if g.is_user_member:
-                    g.join_request_waiting_owner_action = False
-                    g.join_request_waiting_user_action = False
-                else:
-                    g.join_request_waiting_owner_action = g.id in gmr_waiting_owner_action
-                    g.join_request_waiting_user_action = g.id in gmr_waiting_user_action
-
-                    if (
-                        g.join_request_waiting_owner_action
-                        or g.join_request_waiting_user_action
-                    ):
-                        g.join_request = None
-                        for gmr in gmr_pending:
-                            if g.id == gmr.group_to_join.id:
-                                g.join_request = gmr
-                                break
-
-            return {"profile_user": u, "groups": groups}
-        else:
-            # for anonymous user
-            ugp_qs = UserGroupPrivilege.objects \
-                .filter(Q(group__gaccess__active=True)
-                        & (Q(group__gaccess__discoverable=True) | Q(group__gaccess__public=True))) \
-                .exclude(group__name="Hydroshare Author") \
-                .select_related("group", "user", "group__gaccess", "user__userprofile")
-
-            groups = get_groups_with_members(ugp_qs)
-            return {"groups": groups}
+        groups = list(gp_qs)
+        return {"groups": groups}
 
 
 class MyGroupsView(TemplateView):
@@ -2896,25 +2825,22 @@ class GroupView(TemplateView):
             context["denied"] = denied
             return context
 
-        group_resources = []
-        # for each of the resources this group has access to, set resource dynamic
-        # attributes (grantor - group member who granted access to the resource) and (date_granted)
-        view_resources = group.gaccess.view_resources
-        res_ids = [res.short_id for res in view_resources]
-        grp_qs = GroupResourcePrivilege.objects \
-            .filter(group=group, resource__short_id__in=res_ids) \
-            .select_related("grantor", "resource")
-
-        for res in view_resources:
-            for grp in grp_qs:
-                if res.short_id == grp.resource.short_id:
-                    res.grantor = grp.grantor
-                    res.date_granted = grp.start
-                    group_resources.append(res)
-                    break
-
-        group_resources = sorted(
-            group_resources, key=lambda x: x.date_granted, reverse=True
+        # annotate grantor information - user who granted group access to the resource
+        # grantor information is needed for resource facets by grantor
+        # NOTE: The following query results in 3 queries - independent of the number of resources
+        group_resources = (
+            group.gaccess.view_resources
+            .prefetch_related('r2grp__grantor__userprofile')
+            .annotate(
+                grantor_id=F('r2grp__grantor__id'),
+                date_granted=F('r2grp__start'),
+                grantor_first_name=F('r2grp__grantor__first_name'),
+                grantor_middle_name=F('r2grp__grantor__userprofile__middle_name'),
+                grantor_last_name=F('r2grp__grantor__last_name'),
+                grantor_username=F('r2grp__grantor__username'),
+            )
+            .filter(r2grp__group=group)
+            .order_by("-r2grp__start")  # sort by date the resource was shared with the group
         )
 
         context["group"] = group
@@ -2943,12 +2869,9 @@ class GroupView(TemplateView):
                 Q(invitation_to=None) | Q(invitation_to__is_active=True),
             )
 
-            if u.is_group_member:
-                context["group_resources"] = group_resources
-            elif group.gaccess.public:
+            if not u.is_group_member and group.gaccess.public:
                 # If the group is public, anyone can see the group's public and published resources and group membership
-                group_resources = [r for r in group_resources if r.raccess.public or r.raccess.discoverable]
-                context["group_resources"] = group_resources
+                group_resources = group_resources.filter(Q(raccess__public=True) | Q(raccess__discoverable=True))
 
             context["profile_user"] = u
             context["add_view_user_form"] = AddUserForm()
@@ -2956,9 +2879,15 @@ class GroupView(TemplateView):
         else:
             # If the group is public, anonymous users can see discoverable and public resources shared with the group
             if group.gaccess.public:
-                public_group_resources = [r for r in group_resources if r.raccess.public or r.raccess.discoverable]
-                context["group_resources"] = public_group_resources
+                group_resources = group_resources.filter(Q(raccess__public=True) | Q(raccess__discoverable=True))
 
+        group_resources = group_resources.values(
+            'short_id', 'resource_type', 'created', 'cached_metadata',
+            'grantor_id', 'grantor_first_name', 'grantor_middle_name', 'grantor_last_name', 'grantor_username',
+            'date_granted'
+        )
+
+        context["group_resources"] = list(group_resources)
         context["data"] = data
         return context
 
@@ -3036,4 +2965,146 @@ def get_non_preferred_paths(request, shortkey):
         return JsonResponse(data)
 
     data = {"status": "SUCCESS", "non_preferred_paths": non_preferred_paths}
+    return JsonResponse(data)
+
+
+def get_missing_file_type_metadata(request, shortkey):
+    try:
+        resource, _, _ = authorize(
+            request, shortkey, needed_permission=ACTION_TO_AUTHORIZE.VIEW_RESOURCE
+        )
+    except NotFound as ex:
+        data = {"status": "ERROR", "error": str(ex.detail)}
+        return JsonResponse(data)
+    except PermissionDenied:
+        err_message = "You don't have permission for this resource"
+        data = {"status": "ERROR", "error": err_message}
+        return JsonResponse(data)
+
+    missing_metadata = []
+    if resource.resource_type == "CompositeResource":
+        missing_metadata = resource.get_missing_file_type_metadata_info()
+
+    data = {"status": "SUCCESS", "file_type_missing_metadata": missing_metadata}
+    return JsonResponse(data)
+
+
+def get_manage_access_data(request, shortkey):
+    """
+    API endpoint to fetch manage access modal data on demand.
+    This reduces the initial page load queries by deferring this data until needed.
+    """
+    from hs_core.models import get_access_object
+
+    try:
+        resource, _, user = authorize(
+            request, shortkey, needed_permission=ACTION_TO_AUTHORIZE.VIEW_RESOURCE
+        )
+    except ObjectDoesNotExist:
+        return JsonResponse(
+            {"status": "error", "message": f"No resource was found for id:{shortkey}"},
+            status=404
+        )
+    except PermissionDenied:
+        return JsonResponse(
+            {"status": "error", "message": "You don't have permission for this resource"},
+            status=403
+        )
+
+    can_change_resource_flags = False
+    self_access_level = None
+    if request.user.is_authenticated:
+        if request.user.uaccess.can_change_resource_flags(resource):
+            can_change_resource_flags = True
+
+        # this will get resource access privilege even for admin user
+        user_privilege = resource.raccess.get_effective_user_privilege(request.user)
+        if user_privilege == PrivilegeCodes.OWNER:
+            self_access_level = 'owner'
+        elif user_privilege == PrivilegeCodes.CHANGE:
+            self_access_level = 'edit'
+        elif user_privilege == PrivilegeCodes.VIEW:
+            self_access_level = 'view'
+
+    owners = resource.raccess.owners.all()
+    editors = resource.raccess.get_users_with_explicit_access(
+        PrivilegeCodes.CHANGE, include_group_granted_access=False
+    )
+    viewers = resource.raccess.get_users_with_explicit_access(
+        PrivilegeCodes.VIEW, include_group_granted_access=False
+    )
+    edit_groups = resource.raccess.edit_groups
+    view_groups = resource.raccess.view_groups.exclude(pk__in=edit_groups)
+
+    if request.user.is_authenticated:
+        # N+1 queries
+        for owner in owners:
+            owner.can_undo = request.user.uaccess.can_undo_share_resource_with_user(
+                resource, owner
+            )
+
+        for viewer in viewers:
+            viewer.can_undo = request.user.uaccess.can_undo_share_resource_with_user(
+                resource, viewer
+            )
+
+        for editor in editors:
+            editor.can_undo = request.user.uaccess.can_undo_share_resource_with_user(
+                resource, editor
+            )
+
+        for view_grp in view_groups:
+            view_grp.can_undo = request.user.uaccess.can_undo_share_resource_with_group(
+                resource, view_grp
+            )
+
+        for edit_grp in edit_groups:
+            edit_grp.can_undo = request.user.uaccess.can_undo_share_resource_with_group(
+                resource, edit_grp
+            )
+    else:
+        for owner in owners:
+            owner.can_undo = False
+        for viewer in viewers:
+            viewer.can_undo = False
+        for editor in editors:
+            editor.can_undo = False
+        for view_grp in view_groups:
+            view_grp.can_undo = False
+        for edit_grp in edit_groups:
+            edit_grp.can_undo = False
+
+    users_json = []
+
+    for usr in owners:
+        users_json.append(get_access_object(usr, "user", "owner"))
+
+    for usr in editors:
+        users_json.append(get_access_object(usr, "user", "edit"))
+
+    for usr in viewers:
+        users_json.append(get_access_object(usr, "user", "view"))
+
+    for usr in edit_groups:
+        users_json.append(get_access_object(usr, "group", "edit"))
+
+    for usr in view_groups:
+        users_json.append(get_access_object(usr, "group", "view"))
+
+    data = {
+        "status": "success",
+        "users_json": users_json,
+        "current_user_id": request.user.id if request.user.is_authenticated else None,
+        "self_access_level": self_access_level,
+        "quota_holder_pk": resource.quota_holder.pk,
+        "can_change_resource_flags": can_change_resource_flags,
+        "can_be_public_or_discoverable": resource.can_be_public_or_discoverable,
+        "resource_access": {
+            "isPublic": resource.raccess.public,
+            "isDiscoverable": resource.raccess.discoverable,
+            "isShareable": resource.raccess.shareable,
+            "isPrivateLinkSharing": resource.raccess.allow_private_sharing,
+        },
+    }
+
     return JsonResponse(data)

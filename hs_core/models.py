@@ -5,11 +5,11 @@ import logging
 import os.path
 import re
 import sys
+from tempfile import NamedTemporaryFile
 import unicodedata
 import urllib.parse
 from uuid import uuid4
 
-import arrow
 import requests
 from dateutil import parser
 from django.conf import settings
@@ -27,9 +27,11 @@ from django.db.models import Q, Sum
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.forms.models import model_to_dict
+from django.template.defaultfilters import filesizeformat, floatformat
 from django.urls import reverse
+from django.utils import dateformat
 from django.utils.timezone import now
-from django_irods.icommands import SessionException
+from django_s3.exceptions import SessionException
 from dominate.tags import div, h4, legend, table, tbody, td, th, tr
 from lxml import etree
 from markdown import markdown
@@ -45,16 +47,16 @@ from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import DC, DCTERMS, RDF
 from spam_patterns.worst_patterns_re import patterns
 
-from django_irods.storage import IrodsStorage
-from hs_core.enums import (CrossRefSubmissionStatus, CrossRefUpdate,
-                           RelationTypes)
-from hs_core.irods import ResourceFileIRODSMixin, ResourceIRODSMixin
-
+from django_s3.storage import S3Storage
+from hs_core.enums import (DataciteSubmissionStatus, RelationTypes)
+from hs_core.s3 import ResourceFileS3Mixin, ResourceS3Mixin
 from .hs_rdf import (HSTERMS, RDFS1, RDF_MetaData_Mixin, RDF_Term_MixIn,
                      rdf_terms)
 from .languages_iso import languages as iso_languages
 
-from django_tus.signals import tus_upload_finished_signal
+
+# Matches the 32-char hex resource short_id in a HydroShare resource URL.
+RESOURCE_ID_RE = re.compile(r'/resource/([0-9a-f]{32})\b')
 
 
 def clean_abstract(original_string):
@@ -310,6 +312,9 @@ def page_permissions_page_processor(request, page):
     from hs_access_control.models.privilege import PrivilegeCodes
     from hs_core.hydroshare.utils import get_remaining_user_quota
 
+    # Optimized to only fetch minimal data for initial page load.
+    # Full manage access data is fetched on-demand when the manage access modal is opened.
+
     cm = page.get_content_model()
     can_change_resource_flags = False
     self_access_level = None
@@ -326,13 +331,8 @@ def page_permissions_page_processor(request, page):
         elif user_privilege == PrivilegeCodes.VIEW:
             self_access_level = 'view'
 
+    # Only fetch owners for left header display - full access list loaded on-demand
     owners = cm.raccess.owners.all()
-    editors = cm.raccess.get_users_with_explicit_access(PrivilegeCodes.CHANGE,
-                                                        include_group_granted_access=False)
-    viewers = cm.raccess.get_users_with_explicit_access(PrivilegeCodes.VIEW,
-                                                        include_group_granted_access=False)
-    edit_groups = cm.raccess.edit_groups
-    view_groups = cm.raccess.view_groups.exclude(pk__in=edit_groups)
 
     last_changed_by = cm.last_changed_by
 
@@ -341,51 +341,18 @@ def page_permissions_page_processor(request, page):
             owner.can_undo = request.user.uaccess.can_undo_share_resource_with_user(cm, owner)
             owner.viewable_contributions = request.user.uaccess.can_view_resources_owned_by(owner)
 
-        for viewer in viewers:
-            viewer.can_undo = request.user.uaccess.can_undo_share_resource_with_user(cm, viewer)
-
-        for editor in editors:
-            editor.can_undo = request.user.uaccess.can_undo_share_resource_with_user(cm, editor)
-
-        for view_grp in view_groups:
-            view_grp.can_undo = request.user.uaccess.can_undo_share_resource_with_group(cm,
-                                                                                        view_grp)
-
-        for edit_grp in edit_groups:
-            edit_grp.can_undo = request.user.uaccess.can_undo_share_resource_with_group(cm,
-                                                                                        edit_grp)
         if last_changed_by.is_active:
             last_changed_by.viewable_contributions = request.user.uaccess.can_view_resources_owned_by(last_changed_by)
 
     else:
         for owner in owners:
             owner.can_undo = False
-        for viewer in viewers:
-            viewer.can_undo = False
-        for editor in editors:
-            editor.can_undo = False
-        for view_grp in view_groups:
-            view_grp.can_undo = False
-        for edit_grp in edit_groups:
-            edit_grp.can_undo = False
     last_changed_by.can_undo = False
 
+    # Only include owners in initial page load JSON
     users_json = []
-
     for usr in owners:
         users_json.append(get_access_object(usr, "user", "owner"))
-
-    for usr in editors:
-        users_json.append(get_access_object(usr, "user", "edit"))
-
-    for usr in viewers:
-        users_json.append(get_access_object(usr, "user", "view"))
-
-    for usr in edit_groups:
-        users_json.append(get_access_object(usr, "group", "edit"))
-
-    for usr in view_groups:
-        users_json.append(get_access_object(usr, "group", "view"))
 
     if last_changed_by.is_active:
         lcb_access_level = cm.raccess.get_effective_user_privilege(last_changed_by)
@@ -428,7 +395,7 @@ def page_permissions_page_processor(request, page):
     parallel_uploads_limit = getattr(settings, 'PARALLEL_UPLOADS_LIMIT', 10)
 
     companion_url = getattr(settings, 'COMPANION_URL', 'https://companion.hydroshare.org/')
-    UPPY_UPLOAD_PATH = getattr(settings, 'UPPY_UPLOAD_PATH', 'https://hydroshare.org/hsapi/tus/')
+    UPPY_UPLOAD_PATH = getattr(settings, 'UPPY_UPLOAD_PATH', 'https://hydroshare.org/django_s3/tus/')
     google_picker_client_id = getattr(settings, 'GOOGLE_PICKER_CLIENT_ID', '')
     google_picker_api_key = getattr(settings, 'GOOGLE_PICKER_API_KEY', '')
     google_picker_app_id = getattr(settings, 'GOOGLE_PICKER_APP_ID', '')
@@ -702,7 +669,6 @@ class Party(AbstractMetaDataElement):
             kwargs['identifiers'] = identifiers
 
         party = super(Party, cls).update(element_id, **kwargs)
-
         if party.hydroshare_user_id is not None:
             user = User.objects.get(id=party.hydroshare_user_id)
             party.is_active_user = user.is_active
@@ -740,7 +706,7 @@ class Party(AbstractMetaDataElement):
         return self.is_active_user
 
     @classmethod
-    def remove(cls, element_id):
+    def remove(cls, element_id, delete=True):
         """Define custom remove method for Party model."""
         party = cls.objects.get(id=element_id)
 
@@ -760,7 +726,14 @@ class Party(AbstractMetaDataElement):
                 if cr.order > party.order:
                     cr.order -= 1
                     cr.save(update_fields=["order"])
-        party.delete()
+        if delete:
+            party.delete()
+
+    def delete(self, using=None, keep_parents=False):
+        """Overriding the django model delete() method to update creator order attribute for
+        remaining creators."""
+        self.remove(element_id=self.id, delete=False)
+        super(Party, self).delete(using=using, keep_parents=keep_parents)
 
     @classmethod
     def validate_identifiers(cls, identifiers):
@@ -1798,7 +1771,7 @@ class Coverage(AbstractMetaDataElement):
                 key_value = key_value.strip()
                 k, v = key_value.split("=")
                 if k in ['start', 'end']:
-                    v = parser.parse(v).strftime("%Y/%m/%d %H:%M:%S")
+                    v = parser.parse(v).strftime("%Y-%m-%d")
                 value_dict[k] = v
             Coverage.create(type=type, value=value_dict, content_object=content_object)
 
@@ -2067,7 +2040,6 @@ class Subject(AbstractMetaDataElement):
     def remove(cls, element_id):
         """Define custom remove method for Subject model."""
         sub = Subject.objects.get(id=element_id)
-
         if Subject.objects.filter(object_id=sub.object_id,
                                   content_type__pk=sub.content_type.id).count() == 1:
             raise ValidationError("The only subject element of the resource can't be deleted.")
@@ -2116,6 +2088,99 @@ def short_id():
     return uuid4().hex
 
 
+def _creator_to_schemaorg_dict(cr):
+    """Convert a single creator metadata dict to a schema.org Person/Organization dict."""
+    from hs_core.templatetags.hydroshare_tags import name_without_commas
+
+    cr_dict = {}
+    urls = []
+    identifiers = []
+    if cr['email']:
+        cr_dict["email"] = cr['email']
+    if cr['address']:
+        cr_dict["address"] = {
+            "@type": "PostalAddress",
+            "streetAddress": cr['address']
+        }
+    if cr['name']:
+        cr_dict["@type"] = "Person"
+        cr_dict["name"] = name_without_commas(cr['name'])
+        if cr['organization']:
+            cr_dict["affiliation"] = {
+                "@type": "Organization",
+                "name": cr['organization']
+            }
+    else:
+        cr_dict["@type"] = "Organization"
+        cr_dict["name"] = cr['organization']
+
+    if cr['relative_uri']:
+        if cr['name']:
+            # append www.hydroshare.org since schema.org script is only embedded in production
+            urls.append("https://www.hydroshare.org" + cr['relative_uri'])
+        else:
+            # organization
+            urls.append(cr['relative_uri'])
+    if cr['homepage']:
+        urls.append(cr['homepage'])
+    if cr['identifiers']:
+        for k in cr['identifiers']:
+            identifier_value = cr['identifiers'][k]
+            urls.append(identifier_value)
+            identifiers.append(identifier_value)
+    if len(identifiers) == 1:
+        cr_dict['identifier'] = identifiers[0]
+        cr_dict['sameAs'] = identifiers[0]
+    elif len(identifiers) > 1:
+        cr_dict['identifier'] = identifiers
+        cr_dict['sameAs'] = identifiers
+    if len(urls) == 1:
+        cr_dict['url'] = urls[0]
+    elif len(urls) > 1:
+        cr_dict['url'] = urls
+    return cr_dict
+
+
+def _build_contact_point_dict(creator):
+    """Build a ContactPoint dict from a raw creator dict, or return None if no name/org."""
+    from hs_core.templatetags.hydroshare_tags import name_without_commas
+
+    contact_point = {'@type': 'ContactPoint'}
+
+    creator_name = creator.get('name')
+    creator_organization = creator.get('organization')
+    if creator_name:
+        contact_point['name'] = name_without_commas(creator_name)
+    elif creator_organization:
+        contact_point['name'] = creator_organization
+    else:
+        return None
+
+    if creator.get('email'):
+        contact_point['email'] = creator['email']
+    if creator.get('phone'):
+        contact_point['telephone'] = creator['phone']
+
+    identifiers = []
+    if creator.get('identifiers'):
+        identifiers = [value for value in creator.get('identifiers').values() if value]
+
+    urls = []
+    if creator.get('relative_uri') and creator_name:
+        urls.append('https://www.hydroshare.org' + creator.get('relative_uri'))
+    if creator.get('homepage'):
+        urls.append(creator.get('homepage'))
+    urls.extend(identifiers)
+
+    unique_urls = list(dict.fromkeys(urls))
+    if len(unique_urls) == 1:
+        contact_point['url'] = unique_urls[0]
+    elif len(unique_urls) > 1:
+        contact_point['url'] = unique_urls
+
+    return contact_point
+
+
 class ResourceManager(PageManager):
     """Extend mezzanine PageManager to manage Resource pages."""
 
@@ -2138,7 +2203,7 @@ class ResourceManager(PageManager):
         return qs
 
 
-class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
+class AbstractResource(ResourcePermissionsMixin, ResourceS3Mixin):
     """
     Create Abstract Class for all Resources.
 
@@ -2194,13 +2259,16 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
     # this field WILL NOT get recorded in bag and SHOULD NEVER be used for storing metadata
     extra_data = HStoreField(default=dict)
 
+    # cache metadata for performance optimization of my-resources page
+    cached_metadata = models.JSONField(default=dict)
+
     # for tracking number of times resource and its files have been downloaded
     download_count = models.PositiveIntegerField(default=0)
     bag_last_downloaded = models.DateTimeField(null=True, blank=True)
     # for tracking number of times resource has been viewed
     view_count = models.PositiveIntegerField(default=0)
 
-    # for tracking when resourceFiles were last compared with irods
+    # for tracking when resourceFiles were last compared with S3
     files_checked = models.DateTimeField(null=True)
     repaired = models.DateTimeField(null=True)
 
@@ -2210,15 +2278,419 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
     quota_holder = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
                                      related_name='quota_holder')
 
+    def save(self, *args, **kwargs):
+        """Refresh cached metadata before resource is saved to prevent stale cached metadata in memory getting
+        written to DB"""
+        # Only refresh cached_metadata from DB if object already exists
+        if not self._state.adding:
+            self.refresh_from_db(fields=['cached_metadata'])
+        super(AbstractResource, self).save(*args, **kwargs)
+
     def update_view_count(self):
         self.view_count += 1
-        # using update query api to update instead of self.save() to avoid triggering solr realtime indexing
+        # using update query api to update instead of self.save() to avoid triggering search index update
         type(self).objects.filter(id=self.id).update(view_count=self.view_count)
 
     def update_download_count(self):
         self.download_count += 1
-        # using update query api to update instead of self.save() to avoid triggering solr realtime indexing
+        # using update query api to update instead of self.save() to avoid triggering search index update
         type(self).objects.filter(id=self.id).update(download_count=self.download_count)
+
+    def update_cached_metadata_field(self, field_name: str, update_modified_date: bool):
+        """
+        Update a specific field in the cached metadata or all fields if 'all' is specified
+
+        :param field_name: The field to update ('creator', 'subject', etc.). If 'all', update all fields.
+
+        NOTE: This method gets called from post_save and post_delete signal handler for
+        any core metadata elements. We need to update the 'modified' field in cached metadata
+        for any change to core metadata elements. The Date metadata element gets updated for the
+        modified date type by the system as needed. We are depending on that change to modified date
+        to update the 'modified' field in cached metadata.
+        """
+        self.refresh_from_db()
+        metadata = self.metadata
+        copied_metadata = copy.deepcopy(self.cached_metadata)
+
+        # These are the fields that need to be updated in cached metadata
+        field_updaters = {
+            'creator': self._update_creators_field,
+            'contributor': self._update_contributors_field,
+            'coverage': self._update_coverage_field,
+            'title': self._update_title_field,
+            'subject': self._update_subjects_field,
+            'date': self._update_date_field,
+            'status': self._update_status_field,
+            'description': self._update_abstract_field,
+            'relation': self._update_relation_field,
+            'geospatialrelation': self._update_geospatialrelation_field,
+            'fundingagency': self._update_fundingagency_field,
+            'rights': self._update_rights_field,
+            'language': self._update_language_field,
+            'identifier': self._update_identifier_field,
+            'type': self._update_type_field,
+            'publisher': self._update_publisher_field
+        }
+
+        # Update all fields if 'all' is specified
+        if field_name == 'all':
+            for updater in field_updaters.values():
+                updater(copied_metadata, metadata)
+        else:
+            # Update the specified field
+            if field_name in field_updaters:
+                field_updaters[field_name](copied_metadata, metadata)
+
+        # Ensure all required fields are present
+        self._ensure_required_fields(copied_metadata, metadata)
+
+        # Update the modified date every time a metadata element is updated/deleted, or when 'all' is specified
+        modified_date = metadata.dates.filter(type='modified').first()
+        if field_name == 'all':
+            # this is the case of updating cached metadata as part of management command
+            if modified_date:
+                copied_metadata['modified'] = modified_date.start_date.isoformat()
+            else:
+                copied_metadata['modified'] = self.updated.isoformat()
+        # Optionally update the modified date if specified -- some metadata element changes represent
+        # internal system and not user changes, therefore may not trigger modified date change
+        if update_modified_date:
+            copied_metadata['modified'] = now().isoformat()
+            if modified_date:
+                # this update won't trigger the post_save signal for Date model since we are using update query api
+                type(modified_date).objects.filter(id=modified_date.id).update(start_date=copied_metadata['modified'])
+
+        type(self).objects.filter(id=self.id).update(cached_metadata=copied_metadata)
+
+    def write_django_metadata_json_files(self):
+        self.write_user_metadata_json_file()
+        self.write_system_metadata_json_file()
+
+    def write_user_metadata_json_file(self):
+        """Write user metadata JSON file to resource .hsmetadata directory in S3"""
+        istorage = self.get_s3_storage()
+        user_metadata_path = f"{self.short_id}/.hsmetadata/user_metadata.json"
+        hs_json = self.metadata.get_json().model_dump_json(indent=2)
+        hs_json = json.loads(hs_json)  # validate json
+        hs_json['sharing_status'] = self.raccess.sharing_status
+        hs_json['viewCount'] = self.view_count
+        # TODO find a better way to call the composite resource aggregation types property
+        hs_json['content_types'] = [self.resource_type]
+        if self.resource_type == 'CompositeResource':
+            from hs_composite_resource.models import CompositeResource
+            res = CompositeResource.objects.get(id=self.id)
+            hs_json['content_types'] = list(set(res.aggregation_type_names).union({self.resource_type}))
+        from hs_core.hydroshare_schemaorg_adapter import HydroshareMetadataAdapter
+        hs_json = HydroshareMetadataAdapter.to_catalog_record(hs_json).model_dump(
+            exclude={'dateCreated', 'dateModified', 'datePublished'}, by_alias=True
+        )
+        hs_json = json.dumps(hs_json, indent=2, default=str)
+        with NamedTemporaryFile(mode='w+') as temp_file:
+            temp_file.write(hs_json)
+            temp_file.flush()
+            istorage.saveFile(temp_file.name, user_metadata_path)
+
+    def write_system_metadata_json_file(self):
+        """Write system metadata JSON file to resource .hsmetadata directory in S3"""
+        self.refresh_from_db(fields=['cached_metadata'])
+        published_date = self.metadata.dates.filter(type='published').first()
+        json_dict = {
+            "resource_id": self.short_id,
+            "doi": self.doi,
+            "dateCreated": self.created.isoformat(),
+            "dateModified": self.last_updated.isoformat(),
+            "datePublished": published_date.start_date.isoformat() if published_date else None,
+            "status": {
+                "public": self.raccess.public,
+                "discoverable": self.raccess.discoverable,
+                "published": self.raccess.published,
+                "shareable": self.raccess.shareable
+            }
+        }
+        istorage = self.get_s3_storage()
+        system_metadata_path = f"{self.short_id}/.hsmetadata/system_metadata.json"
+        with NamedTemporaryFile(mode='w+') as temp_file:
+            temp_file.write(json.dumps(json_dict, indent=2))
+            temp_file.flush()
+            istorage.saveFile(temp_file.name, system_metadata_path)
+
+    def _update_creators_field(self, copied_metadata, metadata):
+        """Update creators field in cached metadata"""
+        creators = metadata.creators.all()
+        copied_metadata['creators'] = [
+            {
+                'id': c.id,
+                'name': c.name if c.name else None,
+                'email': c.email if c.email else None,
+                'address': c.address if c.address else None,
+                'phone': c.phone if c.phone else None,
+                'homepage': c.homepage if c.homepage else None,
+                'order': c.order,
+                'hs_user_id': c.hydroshare_user_id,
+                'is_active_user': c.is_active_user,
+                'relative_uri': c.relative_uri,
+                'organization': c.organization if c.organization else None,
+                'identifiers': c.identifiers
+            }
+            for c in creators
+        ]
+
+    def _update_contributors_field(self, copied_metadata, metadata):
+        """Update contributors field in cached metadata"""
+        contributors = metadata.contributors.all()
+        copied_metadata['contributors'] = [
+            {
+                'id': c.id,
+                'name': c.name if c.name else None,
+                'email': c.email if c.email else None,
+                'address': c.address if c.address else None,
+                'phone': c.phone if c.phone else None,
+                'homepage': c.homepage if c.homepage else None,
+                'hs_user_id': c.hydroshare_user_id,
+                'is_active_user': c.is_active_user,
+                'relative_uri': c.relative_uri,
+                'organization': c.organization if c.organization else None,
+                'identifiers': c.identifiers
+            }
+            for c in contributors
+        ]
+
+    def _update_title_field(self, copied_metadata, metadata):
+        """Update title field in cached metadata"""
+        title = metadata.title.value if hasattr(metadata, 'title') and metadata.title else ""
+        if title:
+            copied_metadata['title'] = {'value': title, 'id': metadata.title.id}
+        else:
+            copied_metadata['title'] = {}
+
+    def _update_subjects_field(self, copied_metadata, metadata):
+        """Update subjects field in cached metadata"""
+        subjects = list(metadata.subjects.all())
+        copied_metadata['subjects'] = [s.value for s in subjects]
+
+    def _update_date_field(self, copied_metadata, metadata):
+        """Update date field in cached metadata"""
+        if 'created' not in copied_metadata:
+            created_date = metadata.dates.filter(type='created').first()
+            if created_date:
+                copied_metadata['created'] = created_date.start_date.isoformat()
+            else:
+                copied_metadata['created'] = self.created.isoformat()
+
+        if 'published_date' not in copied_metadata:
+            published_date = metadata.dates.filter(type='published').first()
+            if published_date:
+                copied_metadata['published_date'] = published_date.start_date.isoformat()
+
+    def _update_status_field(self, copied_metadata, metadata):
+        """Update status field in cached metadata"""
+        if hasattr(self, 'raccess'):
+            copied_metadata['status'] = {
+                "public": self.raccess.public,
+                "discoverable": self.raccess.discoverable,
+                "published": self.raccess.published,
+                "shareable": self.raccess.shareable
+            }
+
+    def _update_abstract_field(self, copied_metadata, metadata):
+        """Update abstract field in cached metadata"""
+        abstract = metadata.description.abstract if hasattr(metadata, 'description') and metadata.description else ""
+        if abstract:
+            copied_metadata['abstract'] = {'value': abstract, 'id': metadata.description.id}
+        else:
+            copied_metadata['abstract'] = {}
+
+    def _update_coverage_field(self, copied_metadata, metadata):
+        """Update coverage field in cached metadata"""
+        self._update_temporal_coverage_field(copied_metadata, metadata)
+        self._update_spatial_coverage_field(copied_metadata, metadata)
+
+    def _update_temporal_coverage_field(self, copied_metadata, metadata):
+        """Update temporal coverage field in cached metadata"""
+        temporal_coverage = metadata.temporal_coverage
+        temp_coverage = {}
+        if temporal_coverage:
+            temp_coverage = {
+                'id': temporal_coverage.id,
+                'start_date': temporal_coverage.value['start'],
+                'end_date': temporal_coverage.value['end'],
+                'name': temporal_coverage.value.get('name', '')
+            }
+        copied_metadata['temporal_coverage'] = temp_coverage
+
+    def _update_spatial_coverage_field(self, copied_metadata, metadata):
+        """Update spatial coverage field in cached metadata"""
+        spatial_coverage = metadata.spatial_coverage
+        spatial_coverage_dict = {}
+        if spatial_coverage:
+            spatial_coverage_dict['id'] = spatial_coverage.id
+            spatial_coverage_dict['exists'] = True
+            spatial_coverage_dict['name'] = spatial_coverage.value.get('name', None)
+            spatial_coverage_dict['type'] = spatial_coverage.type
+            spatial_coverage_dict['projection'] = spatial_coverage.value.get('projection', None)
+            spatial_coverage_dict['units'] = spatial_coverage.value['units']
+            spatial_coverage_dict['zunits'] = spatial_coverage.value.get('zunits', None)
+            if spatial_coverage.type == 'point':
+                spatial_coverage_dict['east'] = spatial_coverage.value['east']
+                spatial_coverage_dict['north'] = spatial_coverage.value['north']
+                spatial_coverage_dict['elevation'] = spatial_coverage.value.get('elevation', None)
+            else:
+                spatial_coverage_dict['northlimit'] = spatial_coverage.value['northlimit']
+                spatial_coverage_dict['eastlimit'] = spatial_coverage.value['eastlimit']
+                spatial_coverage_dict['southlimit'] = spatial_coverage.value['southlimit']
+                spatial_coverage_dict['westlimit'] = spatial_coverage.value['westlimit']
+        else:
+            spatial_coverage_dict['exists'] = False
+            spatial_coverage_dict['default_units'] = metadata.spatial_coverage_default_units
+            spatial_coverage_dict['default_projection'] = metadata.spatial_coverage_default_projection
+        copied_metadata['spatial_coverage'] = spatial_coverage_dict
+
+    def _update_relation_field(self, copied_metadata, metadata):
+        """Update relation field in cached metadata"""
+        relations = metadata.relations.all()
+        copied_metadata['relations'] = [
+            {
+                'id': r.id,
+                'type': r.type,
+                'value': r.value,
+                'type_description': r.type_description(),
+                'is_user_editable': r.type not in Relation.NOT_USER_EDITABLE
+            }
+            for r in relations
+        ]
+
+    def _update_geospatialrelation_field(self, copied_metadata, metadata):
+        """Update geospatialrelation field in cached metadata"""
+        geospatialrelations = metadata.geospatialrelations.all()
+        copied_metadata['geospatial_relations'] = [
+            {
+                'id': r.id,
+                'type': r.type,
+                'value': r.value,
+                'text': r.text,
+                'type_description': r.type_description()
+            }
+            for r in geospatialrelations
+        ]
+
+    def _update_fundingagency_field(self, copied_metadata, metadata):
+        """Update fundingagency field in cached metadata"""
+        funding_agencies = metadata.funding_agencies.all()
+        copied_metadata['funding_agencies'] = [
+            {
+                'id': r.id,
+                'agency_name': r.agency_name,
+                'award_title': r.award_title if r.award_title else None,
+                'award_number': r.award_number if r.award_number else None,
+                'agency_url': r.agency_url if r.agency_url else None
+            }
+            for r in funding_agencies
+        ]
+
+    def _update_rights_field(self, copied_metadata, metadata):
+        """Update rights field in cached metadata"""
+        rights = metadata.rights
+        if rights:
+            copied_metadata['rights'] = {
+                'id': rights.id,
+                'statement': rights.statement,
+                'url': rights.url if rights.url else None
+            }
+
+    def _update_identifier_field(self, copied_metadata, metadata):
+        """Update identifier field in cached metadata"""
+        identifiers = metadata.identifiers.all()
+        copied_metadata['identifiers'] = [
+            {
+                'id': i.id,
+                'name': i.name,
+                'url': i.url
+            }
+            for i in identifiers
+        ]
+
+    def _update_language_field(self, copied_metadata, metadata):
+        """Update language field in cached metadata"""
+        language = metadata.language
+        copied_metadata['language'] = language.code if language else None
+
+    def _update_type_field(self, copied_metadata, metadata):
+        """Update type field in cached metadata"""
+        _type = metadata.type
+        copied_metadata['type'] = _type.url if _type else None
+
+    def _update_publisher_field(self, copied_metadata, metadata):
+        """Update publisher field in cached metadata"""
+        publisher = metadata.publisher
+        if publisher:
+            copied_metadata['publisher'] = {
+                'id': publisher.id,
+                'name': publisher.name,
+                'url': publisher.url
+            }
+        else:
+            copied_metadata['publisher'] = {}
+
+    def _ensure_required_fields(self, copied_metadata, metadata):
+        """Ensure all required fields are present in cached metadata"""
+
+        if 'title' not in copied_metadata or not copied_metadata['title']:
+            self._update_title_field(copied_metadata, metadata)
+
+        if 'creators' not in copied_metadata or len(copied_metadata['creators']) == 0:
+            self._update_creators_field(copied_metadata, metadata)
+
+        if 'contributors' not in copied_metadata or len(copied_metadata['contributors']) == 0:
+            self._update_contributors_field(copied_metadata, metadata)
+
+        if 'created' not in copied_metadata or copied_metadata['created'] == '':
+            self._update_date_field(copied_metadata, metadata)
+
+        if 'subjects' not in copied_metadata or len(copied_metadata['subjects']) == 0:
+            self._update_subjects_field(copied_metadata, metadata)
+
+        if 'status' not in copied_metadata:
+            self._update_status_field(copied_metadata, metadata)
+
+        if 'abstract' not in copied_metadata or not copied_metadata['abstract']:
+            self._update_abstract_field(copied_metadata, metadata)
+
+        if 'temporal_coverage' not in copied_metadata:
+            self._update_temporal_coverage_field(copied_metadata, metadata)
+
+        if 'spatial_coverage' not in copied_metadata:
+            self._update_spatial_coverage_field(copied_metadata, metadata)
+
+        if 'relations' not in copied_metadata or len(copied_metadata['relations']) == 0:
+            self._update_relation_field(copied_metadata, metadata)
+
+        if 'geospatial_relations' not in copied_metadata or len(copied_metadata['geospatial_relations']) == 0:
+            self._update_geospatialrelation_field(copied_metadata, metadata)
+
+        if 'funding_agencies' not in copied_metadata or len(copied_metadata['funding_agencies']) == 0:
+            self._update_fundingagency_field(copied_metadata, metadata)
+
+        if 'rights' not in copied_metadata:
+            self._update_rights_field(copied_metadata, metadata)
+
+        if 'language' not in copied_metadata:
+            self._update_language_field(copied_metadata, metadata)
+
+        if 'identifiers' not in copied_metadata or len(copied_metadata['identifiers']) == 0:
+            self._update_identifier_field(copied_metadata, metadata)
+
+        if 'type' not in copied_metadata:
+            self._update_type_field(copied_metadata, metadata)
+
+        if 'publisher' not in copied_metadata or not copied_metadata['publisher']:
+            self._update_publisher_field(copied_metadata, metadata)
+
+    def update_all_cached_metadata(self):
+        """
+        Update all fields in the cached metadata
+        This method is primarily for use in management commands to refresh cached metadata
+        """
+        self.update_cached_metadata_field(field_name='all', update_modified_date=True)
 
     # definition of resource logic
     @property
@@ -2229,9 +2701,15 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
     @property
     def last_updated(self):
         """Return the last updated date stored in metadata"""
-        for dt in self.metadata.dates.all():
-            if dt.type == 'modified':
-                return dt.start_date
+        # get the modified date from the cached metadata
+        modified_date = self.cached_metadata.get('modified', None)
+        if modified_date:
+            return parser.parse(modified_date)
+        else:
+            # get the modified date from the Date metadata element
+            for dt in self.metadata.dates.all():
+                if dt.type == 'modified':
+                    return dt.start_date
 
     @property
     def has_required_metadata(self):
@@ -2329,7 +2807,6 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         """
         # avoid import loop
         from hs_core.signals import post_raccess_change
-        from hs_core.views.utils import run_script_to_update_hyrax_input_files
         from hs_access_control.models.shortcut import zone_of_publicity
 
         # access control is separate from validation logic
@@ -2366,25 +2843,6 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
             # public changed state: set isPublic metadata AVU accordingly
             if value != old_value:
                 self.setAVU("isPublic", self.raccess.public)
-
-                # TODO: why does this only run when something becomes public?
-                # TODO: Should it be run when a NetcdfResource becomes private?
-                # Answer to TODO above: it is intentional not to run it when a target resource
-                # becomes private for performance reasons. The nightly script run will clean up
-                # to make sure all private resources are not available to hyrax server as well as
-                # to make sure all resources files available to hyrax server are up to date with
-                # the HydroShare iRODS data store.
-
-                # run script to update hyrax input files when private netCDF resource becomes
-                # public or private composite resource that includes netCDF files becomes public
-
-                is_netcdf_to_public = False
-                if self.resource_type == 'CompositeResource' and \
-                        self.get_logical_files('NetCDFLogicalFile'):
-                    is_netcdf_to_public = True
-
-                if value and settings.RUN_HYRAX_UPDATE and is_netcdf_to_public:
-                    run_script_to_update_hyrax_input_files(self.short_id)
 
     def set_published(self, value):
         """Set the published flag for a resource.
@@ -2476,8 +2934,8 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         url_encoded_path = urllib.parse.quote(path)
         return '/' + os.path.join('resource', self.short_id, url_encoded_path)
 
-    def get_irods_path(self, path, prepend_short_id=True):
-        """Return the irods path by which the given path is accessed.
+    def get_s3_path(self, path, prepend_short_id=True):
+        """Return the S3 path by which the given path is accessed.
            The input path includes data/contents/ as needed.
         """
         if prepend_short_id and not path.startswith(self.short_id):
@@ -2493,6 +2951,7 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         setter is the requesting user to transfer quota holder and setter must also be an owner
         """
         from hs_core.hydroshare.utils import validate_user_quota
+        from hs_access_control.models.privilege import UserGroupPrivilege
 
         if __debug__:
             assert (isinstance(setter, User))
@@ -2501,15 +2960,29 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
                 not new_holder.uaccess.owns_resource(self):
             raise PermissionDenied("Only owners can set or be set as quota holder for the resource")
 
+        # Validate that the new quota holder is allowed to be set as the quota holder for this resource
+        # Quotas can optionally require that modyfing user be a member of a specific community
+        user_quota = new_holder.quotas.first()
+        if user_quota and user_quota.required_community_membership_id:
+            allowed = UserGroupPrivilege.objects.filter(
+                user=setter,
+                group__g2gcp__community_id=user_quota.required_community_membership_id,
+                group__gaccess__active=True,
+            ).exists()
+            if not allowed:
+                raise PermissionDenied(
+                    "New quota holder can only be set by a user who "
+                    "belongs to a group in the community "
+                    f"'{user_quota.required_community_membership.name}'"
+                )
+
         # QuotaException will be raised if new_holder does not have enough quota to hold this
         # new resource, in which case, set_quota_holder to the new user fails
         validate_user_quota(new_holder, self.size)
+
+        # if the resource is new, it does not have a quota holder yet
         if self.quota_holder:
-            # ensure the new holder has a bucket, buckets only exist for users with resources
-            if not new_holder.userprofile._bucket_name:
-                istorage = self.get_irods_storage()
-                istorage.create_bucket(new_holder.userprofile.bucket_name)
-            self.get_irods_storage().new_quota_holder(self.short_id, new_holder.username)
+            self.get_s3_storage().new_quota_holder(self.short_id, new_holder.id)
 
         self.quota_holder = new_holder
         self.save()
@@ -2522,7 +2995,7 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         """
         if isinstance(value, bool):
             value = str(value).lower()  # normalize boolean values to strings
-        istorage = self.get_irods_storage()
+        istorage = self.get_s3_storage()
         root_path = self.root_path
         istorage.setAVU(root_path, attribute, value)
 
@@ -2532,7 +3005,7 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         This avoids mistakes in getting AVUs by assuring that the appropriate root path
         is alway used.
         """
-        istorage = self.get_irods_storage()
+        istorage = self.get_s3_storage()
         root_path = self.root_path
         value = istorage.getAVU(root_path, attribute)
 
@@ -2589,8 +3062,10 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         for fl in self.files.all():
             # COUCH: delete of file objects now cascades.
             fl.delete(delete_logical_file=True)
+
         self.metadata.delete()
         hs_bagit.delete_files_and_bag(self)
+
         super(AbstractResource, self).delete()
 
     @property
@@ -2618,16 +3093,25 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         return self.metadata.get_xml(pretty_print=pretty_print,
                                      include_format_elements=include_format_elements)
 
-    def is_schema_json_file(self, file_path):
+    @classmethod
+    def is_schema_json_file(cls, file_path):
         """Determine whether a given file is a schema.json file.
         Note: this will return true for any file that ends with the schema.json ending
         We are taking the risk that user might create a file with the same filename ending
         """
-        from hs_file_types.enums import AggregationMetaFilePath
+        from django_s3.utils import is_schema_json_file as _is_schema_json_file
 
-        if file_path.endswith(AggregationMetaFilePath.SCHEMA_JSON_FILE_ENDSWITH):
-            return True
-        return False
+        return _is_schema_json_file(file_path)
+
+    @classmethod
+    def is_schema_json_values_file(cls, file_path):
+        """Determine whether a given file is a schema_values.json file.
+        Note: this will return true for any file that ends with the _schema_values.json ending
+        We are taking the risk that user might create a file with the same filename ending
+        """
+        from django_s3.utils import is_schema_json_values_file as _is_schema_json_values_file
+
+        return _is_schema_json_values_file(file_path)
 
     def is_collection_list_csv(self, file_path):
         """Determine if a given file is an internally-generated collection list
@@ -2638,17 +3122,25 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
             return True
         return False
 
-    def is_metadata_xml_file(self, file_path):
+    @classmethod
+    def is_metadata_xml_file(cls, file_path):
         """Determine whether a given file is metadata.
         Note: this will return true for any file that ends with the metadata endings
         We are taking the risk that user might create a file with the same filename ending
         """
-        from hs_file_types.enums import AggregationMetaFilePath
+        from django_s3.utils import is_metadata_xml_file as _is_metadata_xml_file
 
-        if not (file_path.endswith(AggregationMetaFilePath.METADATA_FILE_ENDSWITH)
-                or file_path.endswith(AggregationMetaFilePath.RESMAP_FILE_ENDSWITH)):
-            return False
-        return True
+        return _is_metadata_xml_file(file_path)
+
+    @classmethod
+    def is_metadata_json_file(cls, file_path):
+        """Determine whether a given file is a metadata json file.
+        Note: this will return true for any file that ends with the metadata endings or
+        has the same name as the metadata json file
+        """
+        from django_s3.utils import is_metadata_json_file as _is_metadata_json_file
+
+        return _is_metadata_json_file(file_path)
 
     def is_aggregation_xml_file(self, file_path):
         """Checks if the file path *file_path* is one of the aggregation related xml file paths
@@ -2669,42 +3161,41 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         """
         return None
 
-    def parse_citation_name(self, name, first_author=False):
+    def parse_citation_name(self, name, is_non_hs_user=False):
         """Return properly formatted citation name from metadata."""
+
         CREATOR_NAME_ERROR = "Failed to generate citation - invalid creator name."
-        first_names = None
+
         if "," in name:
-            name_parts = name.split(",")
-            if len(name_parts) == 0:
-                return CREATOR_NAME_ERROR
-            elif len(name_parts) == 1:
-                last_names = name_parts[0]
-            elif len(name_parts) == 2:
-                first_names = name_parts[1]
-                first_names = first_names.split()
-                last_names = name_parts[0]
+            name_parts = name.split(",", 1)  # Split only on first comma
+            if len(name_parts) == 2:
+                last_names = name_parts[0].strip()
+                first_names = name_parts[1].strip().split()
+                if is_non_hs_user:
+                    potential_first = last_names
+                    potential_last_parts = first_names
+                    last_names = potential_last_parts[-1]
+                    first_names = [potential_first] + potential_last_parts[:-1]
             else:
                 return CREATOR_NAME_ERROR
         else:
             name_parts = name.split()
             if len(name_parts) == 0:
                 return CREATOR_NAME_ERROR
-            elif len(name_parts) > 1:
-                first_names = name_parts[:-1]
-                last_names = name_parts[-1]
-            else:
+            elif len(name_parts) == 1:
                 last_names = name_parts[0]
+                first_names = None
+            elif len(name_parts) == 2:
+                first_names = [name_parts[0]]
+                last_names = name_parts[1]
+            else:
+                last_names = name_parts[-1]
+                first_names = name_parts[:-1]
 
         if first_names:
-            initials_list = [i[0] for i in first_names]
-            initials = ". ".join(initials_list) + "."
-            if first_author:
-                author_name = "{last_name}, {initials}"
-            else:
-                author_name = "{initials} {last_name}"
-            author_name = author_name.format(last_name=last_names,
-                                             initials=initials
-                                             )
+            initials_list = [i[0] + "." for i in first_names if i]
+            initials = " ".join(initials_list)
+            author_name = "{last_name}, {initials}".format(last_name=last_names, initials=initials)
         else:
             author_name = "{last_name}".format(last_name=last_names)
 
@@ -2717,70 +3208,346 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         return str(self.metadata.citation.first())
 
     def get_citation(self, forceHydroshareURI=True):
-        """Get citation or citations from resource metadata."""
+        """Get citation string from resource metadata using cached_metadata.
 
-        citation_str_lst = []
-
+        Format: Author, A., Author2, B. (year). Title, HydroShare, url
+        """
+        logger = logging.getLogger(__name__)
         CITATION_ERROR = "Failed to generate citation."
+        CITATION_TEMPLATE = "{authors} ({year}). {title}, HydroShare, {url}{pending_suffix}"
 
-        creators = self.metadata.creators.all()
-        first_author = [cr for cr in creators if cr.order == 1][0]
-        if first_author.organization and not first_author.name:
-            citation_str_lst.append(first_author.organization + ", ")
-        else:
-            citation_str_lst.append(self.parse_citation_name(first_author.name, first_author=True))
-
-        other_authors = [cr for cr in creators if cr.order > 1]
-        for author in other_authors:
-            if author.organization and not author.name:
-                citation_str_lst.append(author.organization + ", ")
-            elif author.name and len(author.name.strip()) != 0:
-                citation_str_lst.append(self.parse_citation_name(author.name))
-
-        # remove the last added comma and the space
-        if len(citation_str_lst[-1]) > 2:
-            citation_str_lst[-1] = citation_str_lst[-1][:-2]
-        else:
+        # Get creators from cached_metadata
+        self.refresh_from_db(fields=['cached_metadata'])
+        cached_creators = self.cached_metadata.get('creators', [])
+        if not cached_creators:
+            logger.error(f"{CITATION_ERROR} No creators found in cached_metadata for resource {self.short_id}")
             return CITATION_ERROR
 
-        meta_dates = self.metadata.dates.all()
-        published_date = [dt for dt in meta_dates if dt.type == "published"]
-        citation_date = None
-        if published_date:
-            citation_date = published_date[0]
-        else:
-            modified_date = [dt for dt in meta_dates if dt.type == "modified"]
-            if modified_date:
-                citation_date = modified_date[0]
-
-        if citation_date is None:
+        # Find first creator (order == 1)
+        first_creator = next((c for c in cached_creators if c.get('order') == 1), None)
+        if not first_creator:
+            logger.error(f"{CITATION_ERROR} No first creator found in cached_metadata for resource {self.short_id}")
             return CITATION_ERROR
 
-        citation_str_lst.append(" ({year}). ".format(year=citation_date.start_date.year))
-        citation_str_lst.append(self.metadata.title.value)
+        # Build authors string — each parse_citation_name call appends ', '; trim the last one
+        author_parts = []
+        creator_name = (first_creator.get('name') or '').strip()
+        if first_creator.get('organization') and not creator_name:
+            author_parts.append(first_creator['organization'] + ", ")
+        else:
+            is_non_hs_user = not first_creator.get('hs_user_id')
+            author_parts.append(self.parse_citation_name(creator_name, is_non_hs_user=is_non_hs_user))
 
+        for author in [c for c in cached_creators if c.get('order', 0) > 1]:
+            author_name = (author.get('name') or '').strip()
+            if author.get('organization') and not author_name:
+                author_parts.append(author['organization'] + ", ")
+            elif author_name:
+                is_non_hs_user = not author.get('hs_user_id')
+                author_parts.append(self.parse_citation_name(author_name, is_non_hs_user=is_non_hs_user))
+
+        if len(author_parts[-1]) > 2:
+            author_parts[-1] = author_parts[-1][:-2]  # strip trailing ', '
+        else:
+            logger.error(
+                f"{CITATION_ERROR} No valid creator names found in "
+                f"cached_metadata for resource {self.short_id}"
+            )
+            return CITATION_ERROR
+
+        authors = "".join(author_parts)
+
+        # Get citation year
+        citation_date = self.cached_metadata.get('published') or self.cached_metadata.get('modified')
+        if not citation_date:
+            err_msg = f"No published or modified date found in cached_metadata for resource {self.short_id}"
+            logger.error(f"{CITATION_ERROR} {err_msg}")
+            return CITATION_ERROR
+
+        # Parse the date and extract year
+        try:
+            citation_date_obj = parser.parse(citation_date)
+            citation_year = citation_date_obj.year
+        except (ValueError, TypeError):
+            logger.error(f"{CITATION_ERROR} Invalid date in cached_metadata for resource {self.short_id}")
+            return CITATION_ERROR
+
+        # Get title
+        title = self.cached_metadata.get('title', {})
+        if not title:
+            logger.error(f"{CITATION_ERROR} No title found in cached_metadata for resource {self.short_id}")
+            return CITATION_ERROR
+        title_value = title.get('value', '') if isinstance(title, dict) else str(title)
+        if not title_value:
+            logger.error(f"{CITATION_ERROR} No title value found in cached_metadata for resource {self.short_id}")
+            return CITATION_ERROR
+
+        # Check for DOI identifier
         isPendingActivation = False
-        identifiers = self.metadata.identifiers.all()
-        doi = [idn for idn in identifiers if idn.name == "doi"]
+        identifiers = self.cached_metadata.get('identifiers', [])
+        doi_list = [idn for idn in identifiers if idn.get('name') == "doi"]
 
-        if doi and not forceHydroshareURI:
-            hs_identifier = doi[0]
-            if (self.doi.find(CrossRefSubmissionStatus.PENDING) >= 0
-                    or self.doi.find(CrossRefSubmissionStatus.FAILURE) >= 0):
+        if doi_list and not forceHydroshareURI:
+            identifier = doi_list[0]
+            if (self.doi.find(DataciteSubmissionStatus.PENDING.value) >= 0
+                    or self.doi.find(DataciteSubmissionStatus.FAILURE.value) >= 0):
                 isPendingActivation = True
         else:
-            hs_identifier = [idn for idn in identifiers if idn.name == "hydroShareIdentifier"]
-            if hs_identifier:
-                hs_identifier = hs_identifier[0]
-            else:
+            hs_id_list = [idn for idn in identifiers if idn.get('name') == 'hydroShareIdentifier']
+            if not hs_id_list:
+                logger.error(f"{CITATION_ERROR} No hydroShareIdentifier found for resource {self.short_id}")
                 return CITATION_ERROR
+            identifier = hs_id_list[0]
 
-        citation_str_lst.append(", HydroShare, {url}".format(url=hs_identifier.url))
+        url = identifier.get('url', '')
+        pending_suffix = ", DOI for this published resource is pending activation." \
+            if isPendingActivation and not forceHydroshareURI else ""
 
-        if isPendingActivation and not forceHydroshareURI:
-            citation_str_lst.append(", DOI for this published resource is pending activation.")
+        return CITATION_TEMPLATE.format(
+            authors=authors,
+            year=citation_year,
+            title=title_value,
+            url=url,
+            pending_suffix=pending_suffix,
+        )
 
-        return ''.join(citation_str_lst)
+    def get_schemaorg_dict(self):
+        """Build the schema.org/JSON-LD dict shown in the resource landing page's
+        ``<script id="schemaorg">`` tag, using ``cached_metadata`` as the data source.
+        """
+        self.refresh_from_db(fields=['cached_metadata'])
+        md = self.cached_metadata
+        raccess = self.raccess
+        published = raccess.published
+        short_id = self.short_id
+        hs_resource_url = f"https://www.hydroshare.org/resource/{short_id}"
+        doi_url = f"https://doi.org/10.4211/hs.{short_id}"
+
+        if published:
+            schemaorg = {
+                "@context": "https://schema.org",
+                "schemaVersion": "http://datacite.org/schema/kernel-4",
+                "@id": f"{doi_url}#schemaorg",
+                "sameAs": hs_resource_url,
+                "url": doi_url,
+            }
+        else:
+            schemaorg = {
+                "@context": "https://schema.org",
+                "schemaVersion": "http://datacite.org/schema/kernel-4",
+                "@id": f"{hs_resource_url}#schemaorg",
+                "url": hs_resource_url,
+            }
+
+        title = md.get('title') or {}
+        abstract = md.get('abstract') or {}
+        schemaorg["@type"] = "Dataset"
+        schemaorg["additionalType"] = md.get('type')
+        schemaorg["name"] = title.get('value')
+        schemaorg["description"] = abstract.get('value')
+        schemaorg["keywords"] = md.get('subjects', [])
+
+        is_replaced_by = self.get_relation_version_res_url(RelationTypes.isReplacedBy)
+        if published:
+            creative_work_status = "Published"
+        elif raccess.public:
+            creative_work_status = "Public"
+        elif raccess.discoverable:
+            creative_work_status = "Discoverable"
+        elif is_replaced_by:
+            creative_work_status = "Obsolete"
+        else:
+            creative_work_status = "Private"
+        schemaorg["creativeWorkStatus"] = creative_work_status
+
+        schemaorg["inLanguage"] = "en-US"
+
+        identifiers = md.get('identifiers', [])
+        if published:
+            identifier_list = [
+                {
+                    "@id": doi_url,
+                    "@type": "PropertyValue",
+                    "propertyID": "https://registry.identifiers.org/registry/doi",
+                    "url": doi_url,
+                    "value": f"doi:10.4211/hs.{short_id}",
+                },
+                hs_resource_url,
+            ]
+            identifier_list.extend(
+                {
+                    "@type": "PropertyValue",
+                    "propertyID": identifier.get('name'),
+                    "value": identifier.get('url'),
+                }
+                for identifier in identifiers
+                if identifier.get('name') not in ('hydroShareIdentifier', 'doi')
+            )
+        else:
+            identifier_list = [hs_resource_url]
+            identifier_list.extend(
+                {
+                    "@type": "PropertyValue",
+                    "propertyID": identifier.get('name'),
+                    "value": identifier.get('url'),
+                }
+                for identifier in identifiers
+                if identifier.get('name') != 'hydroShareIdentifier'
+            )
+        schemaorg["identifier"] = identifier_list
+
+        creators = md.get('creators', [])
+        sorted_creators = sorted(
+            creators, key=lambda c: c.get('order') if c.get('order') is not None else 999999)
+        creator_list = [_creator_to_schemaorg_dict(cr) for cr in sorted_creators]
+        if sorted_creators:
+            contact_point = _build_contact_point_dict(sorted_creators[0])
+            if contact_point:
+                creator_list[0]['contactPoint'] = contact_point
+        schemaorg["creator"] = creator_list
+
+        contributors = md.get('contributors', [])
+        if contributors:
+            schemaorg["contributor"] = [_creator_to_schemaorg_dict(cr) for cr in contributors]
+
+        temporal_coverage = md.get('temporal_coverage')
+        if temporal_coverage:
+            schemaorg["temporalCoverage"] = "{}/{}".format(
+                temporal_coverage.get('start_date'), temporal_coverage.get('end_date'))
+
+        spatial_coverage = md.get('spatial_coverage')
+        if spatial_coverage and spatial_coverage.get('exists'):
+            if spatial_coverage.get('type') == 'point':
+                geo = {
+                    "@type": "GeoCoordinates",
+                    "latitude": float(floatformat(spatial_coverage.get('north'), 4)),
+                    "longitude": float(floatformat(spatial_coverage.get('east'), 4)),
+                }
+            else:
+                geo = {
+                    "@type": "GeoShape",
+                    "box": "{} {} {} {}".format(
+                        floatformat(spatial_coverage.get('southlimit'), 4),
+                        floatformat(spatial_coverage.get('westlimit'), 4),
+                        floatformat(spatial_coverage.get('northlimit'), 4),
+                        floatformat(spatial_coverage.get('eastlimit'), 4),
+                    ),
+                }
+            spatial_coverage_dict = {"@type": "Place"}
+            if spatial_coverage.get('name'):
+                spatial_coverage_dict["name"] = spatial_coverage.get('name')
+            spatial_coverage_dict["geo"] = geo
+            schemaorg["spatialCoverage"] = spatial_coverage_dict
+
+        if published:
+            publisher = md.get('publisher') or {}
+            schemaorg["publisher"] = {
+                "@type": "Organization",
+                "@id": "https://ror.org/003b04c03",
+                "name": publisher.get('name') or "CUAHSI",
+                "identifier": "https://ror.org/003b04c03",
+                "sameAs": "https://ror.org/003b04c03",
+                "url": publisher.get('url') or "https://www.cuahsi.org",
+            }
+
+        schemaorg["provider"] = {
+            "@id": "https://www.hydroshare.org",
+            "@type": "Organization",
+            "name": "HydroShare",
+            "url": "https://www.hydroshare.org",
+        }
+        schemaorg["includedInDataCatalog"] = {
+            "@type": "DataCatalog",
+            "name": "HydroShare",
+            "url": "https://www.hydroshare.org/search/",
+        }
+
+        rights = md.get('rights') or {}
+        rights_statement = rights.get('statement')
+        rights_url = rights.get('url')
+        if rights_statement or rights_url:
+            license_dict = {"@type": "CreativeWork"}
+            if rights_statement and rights_url:
+                license_dict["text"] = rights_statement
+                license_dict["url"] = rights_url
+            elif rights_statement:
+                license_dict["text"] = rights_statement
+                license_dict["name"] = "Customized license"
+            else:
+                license_dict["url"] = rights_url
+            schemaorg["license"] = license_dict
+
+        if raccess.public:
+            schemaorg["isAccessibleForFree"] = True
+
+        schemaorg["citation"] = self.get_citation(forceHydroshareURI=False)
+
+        funding_agencies = md.get('funding_agencies') or []
+        if funding_agencies:
+            schemaorg["funding"] = [
+                {
+                    "@type": "Grant",
+                    "identifier": agency.get('award_number')
+                    if agency.get('award_number') is not None else "",
+                    "name": agency.get('award_title')
+                    if agency.get('award_title') is not None else "",
+                    "funder": {
+                        "@type": "Organization",
+                        "name": agency.get('agency_name'),
+                        "identifier": agency.get('agency_url')
+                        if agency.get('agency_url') is not None else "",
+                    },
+                }
+                for agency in funding_agencies
+            ]
+
+        schemaorg["dateCreated"] = dateformat.format(self.created, 'c')
+        schemaorg["dateModified"] = dateformat.format(self.last_updated, 'c')
+        if published:
+            published_date_element = self.metadata.dates.filter(type='published').first()
+            if published_date_element:
+                schemaorg["datePublished"] = dateformat.format(published_date_element.start_date, 'c')
+
+        formats = self.metadata.formats.all()
+        if formats:
+            schemaorg["encodingFormat"] = [format_obj.value for format_obj in formats]
+
+        schemaorg["subjectOf"] = {
+            "@type": "DataDownload",
+            "name": "resourcemetadata.xml",
+            "description": "Dublin Core Metadata Document Describing the Dataset",
+            "url": f"https://www.hydroshare.org/hsapi/resource/{short_id}/scimeta/",
+            "encodingFormat": "application/rdf+xml",
+        }
+
+        distribution = {
+            "@type": "DataDownload",
+            "name": f"{title.get('value')} (BagIt Archive)",
+            "contentSize": filesizeformat(self.size),
+            "encodingFormat": "application/zip",
+            "contentUrl": f"https://www.hydroshare.org/hsapi/resource/{short_id}/",
+            "description": "Zipped BagIt Bag containing the HydroShare Resource",
+            "dateModified": dateformat.format(self.last_updated, 'c'),
+        }
+        if published:
+            distribution["identifier"] = [
+                hs_resource_url,
+                {
+                    "@type": "PropertyValue",
+                    "additionalType": [
+                        "http://www.wikidata.org/entity/Q185235",
+                        "http://id.loc.gov/vocabulary/preservation/cryptographicHashFunctions/md5",
+                    ],
+                    "identifier": f"md5:{self.bag_checksum}",
+                    "propertyID": "MD5",
+                    "value": self.bag_checksum,
+                },
+            ]
+        else:
+            distribution["identifier"] = [hs_resource_url]
+        schemaorg["distribution"] = distribution
+
+        return schemaorg
 
     @classmethod
     def get_supported_upload_file_types(cls):
@@ -2836,6 +3603,10 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         else:
             return True
 
+    def get_contained_file_extensions(self):
+        # return a set of all file extensions for all files in the resource
+        return set([f.extension for f in self.files.all()])
+
     @property
     def readme_file(self):
         """Returns a resource file that is at the root with a file name of either
@@ -2862,16 +3633,16 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         characters in the file will be escaped when we return the file content.
         """
         readme_file = self.readme_file
-        # check the file exists on irods
+        # check the file exists on S3
 
         if readme_file is None:
             return readme_file
 
-        # check the file exists on irods
+        # check the file exists on S3
         if readme_file.exists:
             readme_file_content = readme_file.read().decode('utf-8', 'ignore')
             if readme_file.extension.lower() == '.md':
-                markdown_file_content = markdown(readme_file_content)
+                markdown_file_content = markdown(readme_file_content, extensions=['tables'])
                 return {'content': markdown_file_content,
                         'file_name': readme_file.file_name, 'file_type': 'md'}
             else:
@@ -2880,7 +3651,7 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
             file_name = readme_file.file_name
             readme_file.delete()
             logger = logging.getLogger(__name__)
-            log_msg = f"readme file ({file_name}) is missing on iRODS. Deleting the file from Django."
+            log_msg = f"readme file ({file_name}) is missing on S3. Deleting the file from Django."
             logger.warning(log_msg)
             return None
 
@@ -2896,6 +3667,13 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
     @property
     def aggregation_types(self):
         """Gets a list of all aggregation types that currently exist in this resource
+        Note: Any derived class that supports logical file must override this function
+        """
+        return []
+
+    @property
+    def aggregation_type_names(self):
+        """Gets a list of all aggregation type names that currently exist in this resource
         Note: Any derived class that supports logical file must override this function
         """
         return []
@@ -2961,10 +3739,10 @@ class AbstractResource(ResourcePermissionsMixin, ResourceIRODSMixin):
         dir_path = '/'.join(path_split[0:-1])
 
         # handles federation
-        irods_path = os.path.join(self.root_path, dir_path)
-        istorage = self.get_irods_storage()
+        s3_path = os.path.join(self.root_path, dir_path)
+        istorage = self.get_s3_storage()
         try:
-            listing = istorage.listdir(irods_path)
+            listing = istorage.listdir(s3_path)
         except SessionException:
             return False
         if path_split[-1] in listing[0]:  # folders
@@ -3021,7 +3799,7 @@ def get_resource_file_path(resource, filename, folder=''):
         # TODO: does this now start with /?
         # check if the folder is a path relative to the resource data content path, if yes, no need to strip out
         # resource.root_path
-        istorage = resource.get_irods_storage()
+        istorage = resource.get_s3_storage()
         if not istorage.exists(os.path.join(res_data_content_path, folder)):
             # folder is not a path relative to res_data_content_path, but a path including resource root path,
             # strip out resource root path to make folder a relative path
@@ -3055,7 +3833,7 @@ def path_is_allowed(path):
 
 # TODO: revise path logic for rename_resource_file_in_django for proper path.
 # TODO: utilize antibugging to check that paths are coherent after each operation.
-class ResourceFile(ResourceFileIRODSMixin):
+class ResourceFile(ResourceFileS3Mixin):
     """
     Represent a file in a resource.
     """
@@ -3073,7 +3851,7 @@ class ResourceFile(ResourceFileIRODSMixin):
 
     # This pair of FileFields deals with the fact that there are two kinds of storage
     resource_file = models.FileField(upload_to=get_path, max_length=4096, unique=True,
-                                     storage=IrodsStorage())
+                                     storage=S3Storage())
 
     # we are using GenericForeignKey to allow resource file to be associated with any
     # HydroShare defined LogicalFile types (e.g., GeoRasterFile, NetCdfFile etc)
@@ -3084,13 +3862,13 @@ class ResourceFile(ResourceFileIRODSMixin):
     logical_file_content_object = GenericForeignKey('logical_file_content_type',
                                                     'logical_file_object_id')
 
-    # these file metadata (size, modified_time, and checksum) values are retrieved from iRODS and stored in db
-    # for performance reason so that we don't have to query iRODS for these values every time we need them
+    # these file metadata (size, modified_time, and checksum) values are retrieved from S3 and stored in db
+    # for performance reason so that we don't have to query S3 for these values every time we need them
     _size = models.BigIntegerField(default=-1)
     _modified_time = models.DateTimeField(null=True, blank=True)
     _checksum = models.CharField(max_length=255, null=True, blank=True)
 
-    # for tracking when size was last compared with irods
+    # for tracking when size was last compared with S3
     filesize_cache_updated = models.DateTimeField(null=True)
 
     def __str__(self):
@@ -3115,9 +3893,9 @@ class ResourceFile(ResourceFileIRODSMixin):
         Federation must be initialized first at the resource level.
 
         :param resource: resource that contains the file.
-        :param file: a File or a iRODS path to an existing file already copied.
+        :param file: a File or a S3 path to an existing file already copied.
         :param folder: the folder in which to store the file.
-        :param source: an iRODS path in the same zone from which to copy the file.
+        :param source: an S3 path in the same zone from which to copy the file.
 
         There are two main usages to this constructor:
 
@@ -3125,14 +3903,14 @@ class ResourceFile(ResourceFileIRODSMixin):
 
                 ResourceFile.create(r, File(...something...), folder=d)
 
-        * copying a file internally from iRODS:
+        * copying a file internally from S3:
 
                 ResourceFile.create(r, file_name, folder=d, source=s)
 
-        In this case, source is a full iRODS pathname of the place from which to copy
+        In this case, source is a full S3 pathname of the place from which to copy
         the file.
 
-        A third form is less common and presumes that the file already exists in iRODS
+        A third form is less common and presumes that the file already exists in S3
         in the proper place:
 
         * pointing to an existing file:
@@ -3148,7 +3926,7 @@ class ResourceFile(ResourceFileIRODSMixin):
 
         kwargs['file_folder'] = folder
 
-        istorage = resource.get_irods_storage()
+        istorage = resource.get_s3_storage()
 
         # if file is an open file, use native copy by setting appropriate variables
         if isinstance(file, File):
@@ -3162,8 +3940,8 @@ class ResourceFile(ResourceFileIRODSMixin):
             if file is None and source is not None:
                 if __debug__:
                     assert (isinstance(source, str))
-                # source is a path to an iRODS file to be copied here.
-                root, newfile = os.path.split(source)  # take file from source path
+                # source is a path to an S3 file to be copied here.
+                _, newfile = os.path.split(source)  # take file from source path
                 # newfile is where it should be copied to.
                 target = get_resource_file_path(resource, newfile, folder=folder)
                 if not istorage.exists(source):
@@ -3174,10 +3952,10 @@ class ResourceFile(ResourceFileIRODSMixin):
                     raise ValidationError("ResourceFile.create: copy to target {} failed"
                                           .format(target))
             elif file is not None and source is None:
-                # file points to an existing iRODS file
-                # no need to verify whether the file exists in iRODS since the file
-                # name is returned from iRODS ils list dir command which already
-                # confirmed the file exists already in iRODS
+                # file points to an existing S3 file
+                # no need to verify whether the file exists in S3 since the file
+                # name is returned from S3 ils list dir command which already
+                # confirmed the file exists already in S3
                 target = get_resource_file_path(resource, file, folder=folder)
             else:
                 raise ValidationError(
@@ -3227,7 +4005,7 @@ class ResourceFile(ResourceFileIRODSMixin):
     @property
     def modified_time(self):
         """Return modified time of the file.
-        If the modified time is not already set, then it is first retrieved from iRODS and stored in db.
+        If the modified time is not already set, then it is first retrieved from S3 and stored in db.
         """
         # self._size != 0 -> file exists, or we have not set the size yet
         if not self._modified_time and self._size != 0:
@@ -3236,7 +4014,7 @@ class ResourceFile(ResourceFileIRODSMixin):
 
     def calculate_modified_time(self, resource=None, save=True):
         """Updates modified time of the file in db.
-        Retrieves the modified time from iRODS and stores it in db.
+        Retrieves the modified time from S3 and stores it in db.
         """
         if resource is None:
             resource = self.resource
@@ -3247,7 +4025,7 @@ class ResourceFile(ResourceFileIRODSMixin):
             self._modified_time = self.resource_file.storage.get_modified_time(file_path)
         except (SessionException, ValidationError):
             logger = logging.getLogger(__name__)
-            logger.warning("file {} not found in iRODS".format(self.storage_path))
+            logger.warning("file {} not found in S3".format(self.storage_path))
             self._modified_time = None
         if save:
             self.save(update_fields=["_modified_time"])
@@ -3255,7 +4033,7 @@ class ResourceFile(ResourceFileIRODSMixin):
     @property
     def checksum(self):
         """Return checksum of the file.
-        If the checksum is not already set, then it is first retrieved from iRODS and stored in db.
+        If the checksum is not already set, then it is first retrieved from S3 and stored in db.
         """
         # self._size != 0 -> file exists, or we have not set the size yet
         if not self._checksum and self._size != 0:
@@ -3264,7 +4042,7 @@ class ResourceFile(ResourceFileIRODSMixin):
 
     def calculate_checksum(self, resource=None, save=True):
         """Updates checksum of the file in db.
-        Retrieves the checksum from iRODS and stores it in db.
+        Retrieves the checksum from S3 and stores it in db.
         """
         if resource is None:
             resource = self.resource
@@ -3275,7 +4053,7 @@ class ResourceFile(ResourceFileIRODSMixin):
             self._checksum = self.resource_file.storage.checksum(file_path)
         except (SessionException, ValidationError):
             logger = logging.getLogger(__name__)
-            logger.warning("file {} not found in iRODS".format(self.storage_path))
+            logger.warning("file {} not found in S3".format(self.storage_path))
             self._checksum = None
         if save:
             self.save(update_fields=["_checksum"])
@@ -3283,7 +4061,7 @@ class ResourceFile(ResourceFileIRODSMixin):
     # TODO: write unit test
     @property
     def exists(self):
-        istorage = self.resource.get_irods_storage()
+        istorage = self.resource.get_s3_storage()
         return istorage.exists(self.resource_file.name)
 
     # TODO: write unit test
@@ -3294,8 +4072,8 @@ class ResourceFile(ResourceFileIRODSMixin):
     def storage_path(self):
         """Return the qualified name for a file in the storage hierarchy.
 
-        This is a valid input to IrodsStorage for manipulating the file.
-        The output depends upon whether the IrodsStorage instance is running
+        This is a valid input to S3Storage for manipulating the file.
+        The output depends upon whether the S3Storage instance is running
 
         """
         # instance.content_object can be stale after changes.
@@ -3318,9 +4096,9 @@ class ResourceFile(ResourceFileIRODSMixin):
         try:
             self._size = self.resource_file.size
             self.filesize_cache_updated = now()
-        except (SessionException, ValidationError):
+        except (SessionException, ValidationError, FileNotFoundError):
             logger = logging.getLogger(__name__)
-            logger.warning("file {} not found in iRODS".format(self.storage_path))
+            logger.warning("file {} not found in S3".format(self.storage_path))
             self._size = 0
         if save:
             try:
@@ -3333,16 +4111,16 @@ class ResourceFile(ResourceFileIRODSMixin):
 
     def set_system_metadata(self, resource=None, save=True):
         """Set system metadata (size, modified time, and checksum) for a file.
-        This method should be called after a file is uploaded to iRODS and registered with Django.
+        This method should be called after a file is uploaded to S3 and registered with Django.
         """
 
         self.calculate_size(resource=resource, save=save)
         if self._size > 0:
-            # file exists in iRODS - get modified time and checksum
+            # file exists in S3 - get modified time and checksum
             self.calculate_modified_time(resource=resource, save=save)
             self.calculate_checksum(resource=resource, save=save)
         else:
-            # file was not found in iRODS
+            # file was not found in S3
             self._size = 0
             self._modified_time = None
             self._checksum = None
@@ -3354,7 +4132,7 @@ class ResourceFile(ResourceFileIRODSMixin):
         """Bind this ResourceFile instance to an existing file.
 
         :param path: the path of the object.
-        :param test_exists: if True, test for path existence in iRODS
+        :param test_exists: if True, test for path existence in S3
 
         Path can be absolute or relative.
 
@@ -3363,14 +4141,14 @@ class ResourceFile(ResourceFileIRODSMixin):
         :raises ValidationError: if the pathname is inconsistent with resource configuration.
         It is rather important that applications call this rather than simply calling
         resource_file = "text path" because it takes the trouble of making that path
-        fully qualified so that IrodsStorage will work properly.
+        fully qualified so that S3Storage will work properly.
 
         This records file_folder for future possible uploads and searches.
 
         The heavy lifting in this routine is accomplished via path_is_acceptable and get_path,
         which together normalize the file name.  Regardless of whether the internal file name
         is qualified or not, this makes it fully qualified from the point of view of the
-        IrodsStorage module.
+        S3Storage module.
 
         """
         folder, base = self.path_is_acceptable(path, test_exists=test_exists)
@@ -3392,9 +4170,9 @@ class ResourceFile(ResourceFileIRODSMixin):
         """
 
         # use of self.resource generates a query
-        return self.get_short_path(self.resource)
+        return self.get_short_path()
 
-    def get_short_path(self, resource):
+    def get_short_path(self):
         """Return the unqualified path to the file object.
 
         * This path is invariant of where the object is stored.
@@ -3402,7 +4180,6 @@ class ResourceFile(ResourceFileIRODSMixin):
         * Thus, it does not change if the resource is moved.
 
         This is the path that should be used as a key to index things such as file type.
-        :param resource: the resource to which the file (self) belongs
         Note: This is the preferred way to get the short path for a file when we are trying to find short path
         for more than one file in a resource.
         """
@@ -3435,7 +4212,7 @@ class ResourceFile(ResourceFileIRODSMixin):
         Called inside ResourceFile objects to check paths
 
         :param path: path to test
-        :param test_exists: if True, test for path existence in iRODS
+        :param test_exists: if True, test for path existence in S3
 
         """
         return ResourceFile.resource_path_is_acceptable(self.resource, path, test_exists)
@@ -3447,19 +4224,19 @@ class ResourceFile(ResourceFileIRODSMixin):
         Called outside ResourceFile objects or before such an object exists
 
         :param path: path to test
-        :param test_exists: if True, test for path existence in iRODS
+        :param test_exists: if True, test for path existence in S3
 
         This has the side effect of returning the short path for the resource
         as a folder/filename pair.
         """
         if test_exists:
-            storage = resource.get_irods_storage()
+            storage = resource.get_s3_storage()
         locpath = os.path.join(resource.short_id, "data", "contents") + "/"
         relpath = path
         if path.startswith(locpath):
             # strip optional local path prefix
             if test_exists and not storage.exists(path):
-                raise ValidationError("Local path ({}) does not exist in irods".format(path))
+                raise ValidationError("Local path ({}) does not exist in S3".format(path))
             plen = len(locpath)
             relpath = relpath[plen:]  # strip local prefix, omit /
 
@@ -3471,13 +4248,13 @@ class ResourceFile(ResourceFileIRODSMixin):
             folder, base = os.path.split(relpath)
             abspath = get_resource_file_path(resource, base, folder=folder)
             if test_exists and not storage.exists(abspath):
-                raise ValidationError("Local path does not exist in irods")
+                raise ValidationError("Local path does not exist in S3")
         else:
             folder = ''
             base = relpath
             abspath = get_resource_file_path(resource, base, folder=folder)
             if test_exists and not storage.exists(abspath):
-                raise ValidationError("Local path does not exist in irods")
+                raise ValidationError("Local path does not exist in S3")
 
         return folder, base
 
@@ -3710,13 +4487,13 @@ class ResourceFile(ResourceFileIRODSMixin):
 
     @property
     def public_path(self):
-        """ return the public path (unqualified iRODS path) for a resource.
+        """ return the public path (unqualified S3 path) for a resource.
         """
         return os.path.join(self.resource.short_id, 'data', 'contents', self.short_path)
 
     @property
-    def irods_path(self):
-        """ Return the irods path for accessing a file, including possible federation information.
+    def s3_path(self):
+        """ Return the S3 path for accessing a file, including possible federation information.
             This consists of the resource id, /data/contents/, and the file path.
         """
 
@@ -3866,14 +4643,14 @@ class BaseResource(Page, AbstractResource):
         """Pass through to abstract resource can_view function."""
         return AbstractResource.can_view(self, request)
 
-    def get_irods_storage(self):
-        """Return IrodsStorage."""
-        return IrodsStorage()
+    def get_s3_storage(self):
+        """Return S3Storage."""
+        return S3Storage()
 
     # Paths relative to the resource
     @property
     def root_path(self):
-        """Return the root folder of the iRODS structure containing resource files.
+        """Return the root folder of the S3 structure containing resource files.
 
         Note that this folder doesn't directly contain the resource files;
         They are contained in ./data/contents/* instead.
@@ -3891,38 +4668,33 @@ class BaseResource(Page, AbstractResource):
 
     @property
     def scimeta_path(self):
-        """ path to science metadata file (in iRODS) """
+        """ path to science metadata file (in S3) """
         return os.path.join(self.root_path, "data", "resourcemetadata.xml")
 
     @property
     def resmap_path(self):
-        """ path to resource map file (in iRODS) """
+        """ path to resource map file (in S3) """
         return os.path.join(self.root_path, "data", "resourcemap.xml")
-
-    # @property
-    # def sysmeta_path(self):
-    #     """ path to system metadata file (in iRODS) """
-    #     return os.path.join(self.root_path, "data", "systemmetadata.xml")
 
     @property
     def bag_path(self):
-        """Return the unique iRODS path to the bag for the resource.
+        """Return the unique S3 path to the bag for the resource.
 
         Since this is a cache, it is stored in a different place than the resource files.
         """
-        bagit_path = getattr(settings, 'IRODS_BAGIT_PATH', 'bags')
-        bagit_postfix = getattr(settings, 'IRODS_BAGIT_POSTFIX', 'zip')
+        bagit_path = getattr(settings, 'HS_BAGIT_PATH', 'bags')
+        bagit_postfix = getattr(settings, 'HS_BAGIT_POSTFIX', 'zip')
         return os.path.join(bagit_path, self.short_id + '.' + bagit_postfix)
 
     @property
     def bag_url(self):
         """Get bag url of resource data bag."""
-        bagit_path = getattr(settings, 'IRODS_BAGIT_PATH', 'bags')
-        bagit_postfix = getattr(settings, 'IRODS_BAGIT_POSTFIX', 'zip')
+        bagit_path = getattr(settings, 'HS_BAGIT_PATH', 'bags')
+        bagit_postfix = getattr(settings, 'HS_BAGIT_POSTFIX', 'zip')
         bag_path = "{path}/{resource_id}.{postfix}".format(path=bagit_path,
                                                            resource_id=self.short_id,
                                                            postfix=bagit_postfix)
-        reverse_url = reverse("django_irods_download", kwargs={"path": bag_path})
+        reverse_url = reverse("django_s3_download", kwargs={"path": bag_path})
         return reverse_url
 
     @property
@@ -3973,198 +4745,436 @@ class BaseResource(Page, AbstractResource):
     # def file_uri(self):
     #     return os.path.join(self.root_uri, 'files')
 
-    # create crossref deposit xml for resource publication
-    def get_crossref_deposit_xml(self, pretty_print=True):
-        """Return XML structure describing crossref deposit.
-        The mapping of hydroshare resource metadata to crossref metadata has been implemented here as per
-        the specification in this repo: https://github.com/hydroshare/hs_doi_deposit_metadata
-        """
-        # importing here to avoid circular import problem
-        from .hydroshare.resource import get_activated_doi
+    @staticmethod
+    def parse_creator_name(creator):
+        creator_name = creator.name.strip()
+        name = HumanName(creator_name)
+        if not name.first or not name.last:
+            name_parts = creator_name.split()
+            if not name.first and name_parts:
+                name.first = name_parts[0]
+            if not name.last and name_parts:
+                name.last = name_parts[-1]
+        return name.first, name.last
 
+    @staticmethod
+    def get_contributor_data(self):
+        contributor_list = []
+
+        for contributor in self.metadata.contributors.all():
+            if contributor.name:
+                first_name, last_name = self.parse_creator_name(contributor)
+                contributor_data = {
+                    "name": contributor.name,
+                    "nameType": "Personal",
+                    "givenName": first_name,
+                    "familyName": last_name,
+                    "contributorType": "Other",
+                    "affiliation": [{"name": contributor.organization or "CUAHSI"}],
+                    "nameIdentifiers": []
+                }
+                if contributor.hydroshare_user_id:
+                    contributor_data["nameIdentifiers"].append({
+                        "nameIdentifier": f"https://hydroshare.org{contributor.relative_uri}",
+                        "nameIdentifierScheme": "Other",
+                    })
+                if contributor.identifiers.get('ORCID'):
+                    contributor_data["nameIdentifiers"].append({
+                        "nameIdentifier": contributor.identifiers['ORCID'],
+                        "nameIdentifierScheme": "ORCID",
+                        "schemeUri": "https://orcid.org"
+                    })
+            else:
+                contributor_data = {
+                    "name": contributor.organization or "CUAHSI",
+                    "nameType": "Organizational",
+                    "contributorType": "Other",
+                    "nameIdentifiers": []
+                }
+
+            contributor_list.append(contributor_data)
+
+        return contributor_list
+
+    @staticmethod
+    def get_funding_references(self):
+        """
+        Build fundingReferences list for the DataCite JSON payload.
+        """
         logger = logging.getLogger(__name__)
+        funding_references = []
 
         def get_funder_id(funder_name):
-            """Return funder_uri for a given funder_name from ror funders registry.
-            ROR API Documentation: https://ror.readme.io/docs/api-query
-            """
-            funder_name = funder_name.lower()
-            encoded_funder_name = urllib.parse.quote(funder_name)
+            funder_name_lower = funder_name.lower()
+            encoded_funder_name = urllib.parse.quote(funder_name_lower)
             url = f"https://api.ror.org/v2/organizations?filter=types:funder&query={encoded_funder_name}"
-            response = requests.get(url, verify=False)
-            if response.status_code == 200:
-                response_json = response.json()
-                items = response_json['items']
-                for item in items:
-                    for name in item['names']:
-                        if name['value'].lower() == funder_name:
-                            return item['id']
-                return ''
-            else:
-                msg = "Failed to get funder_id for funder_name: '{}' from ror funders registry. " \
-                      "Status code: {} for resource id: {}"
-                msg = msg.format(funder_name, response.status_code, self.short_id)
-                logger.error(msg)
-                return ''
 
-        def parse_creator_name(_creator):
-            creator_name = _creator.name.strip()
-            name = HumanName(creator_name)
-            # both first name ane last name are required for crossref deposit
-            if not name.first or not name.last:
-                name_parts = creator_name.split()
-                if not name.first:
-                    name.first = name_parts[0]
-                if not name.last:
-                    name.last = name_parts[-1]
-            return name.first, name.last
+            try:
+                response = requests.get(url, verify=False, timeout=10)
+                if response.status_code == 200:
+                    items = response.json().get('items', [])
+                    for item in items:
+                        for name in item.get('names', []):
+                            if name.get('value', '').lower() == funder_name_lower:
+                                return item.get('id')
+                else:
+                    logger.error(f"Failed to get funder ID for '{funder_name}'. Status: {response.status_code}")
+            except requests.RequestException as e:
+                logger.error(f"Error fetching funder ID for '{funder_name}': {str(e)}")
 
-        def create_contributor_node(_creator, sequence="additional"):
-            if _creator.name:
-                first_name, last_name = parse_creator_name(_creator)
-                creator_node = etree.SubElement(contributors_node, 'person_name', contributor_role="author",
-                                                sequence=sequence)
-                etree.SubElement(creator_node, 'given_name').text = first_name
-                etree.SubElement(creator_node, 'surname').text = last_name
-                orcid = _creator.identifiers.get('ORCID', "")
-                if orcid:
-                    etree.SubElement(creator_node, 'ORCID').text = orcid
-            else:
-                org = etree.SubElement(contributors_node, 'organization', contributor_role="author",
-                                       sequence=sequence)
-                org.text = _creator.organization
+            return ''
 
-        def create_date_node(date, date_type):
-            date_node = etree.SubElement(database_dates_node, date_type)
-            etree.SubElement(date_node, 'month').text = str(date.month)
-            etree.SubElement(date_node, 'day').text = str(date.day)
-            etree.SubElement(date_node, 'year').text = str(date.year)
+        for funder in self.metadata.funding_agencies.all():
+            funder_data = {
+                "funderName": funder.agency_name
+            }
 
-        xsi = "http://www.w3.org/2001/XMLSchema-instance"
-        schemaLocation = 'http://www.crossref.org/schema/5.3.1 ' \
-                         'http://www.crossref.org/schemas/crossref5.3.1.xsd'
-        ns = "http://www.crossref.org/schema/5.3.1"
-        fr = "http://www.crossref.org/fundref.xsd"
-        ai = "http://www.crossref.org/AccessIndicators.xsd"
-        ROOT = etree.Element('{%s}doi_batch' % ns, version="5.3.1", nsmap={None: ns, "xsi": xsi, "fr": fr, "ai": ai},
-                             attrib={"{%s}schemaLocation" % xsi: schemaLocation})
+            funder_id = get_funder_id(funder.agency_name)
+            if funder_id:
+                funder_data["funderIdentifier"] = funder_id
+                funder_data["funderIdentifierType"] = "ROR"
+            elif funder.agency_url:
+                funder_data["funderIdentifier"] = funder.agency_url
+                funder_data["funderIdentifierType"] = "Other"
 
-        # get the resource object associated with this metadata container object - needed
-        # to get the verbose_name
+            if funder.award_number:
+                funder_data["awardNumber"] = funder.award_number
+            if funder.award_title:
+                funder_data["awardTitle"] = funder.award_title
 
-        # create the head sub element
-        head_node = etree.SubElement(ROOT, 'head')
-        etree.SubElement(head_node, 'doi_batch_id').text = self.short_id
-        etree.SubElement(head_node, 'timestamp').text = arrow.now().format("YYYYMMDDHHmmss")
-        depositor_node = etree.SubElement(head_node, 'depositor')
-        etree.SubElement(depositor_node, 'depositor_name').text = 'HydroShare'
-        etree.SubElement(depositor_node, 'email_address').text = settings.DEFAULT_SUPPORT_EMAIL
-        # The organization that owns the information being registered.
-        organization = 'Consortium of Universities for the Advancement of Hydrologic Science, Inc. (CUAHSI)'
-        etree.SubElement(head_node, 'registrant').text = organization
+            funding_references.append(funder_data)
 
-        # create the body sub element
-        body_node = etree.SubElement(ROOT, 'body')
-        # create the database sub element
-        db_node = etree.SubElement(body_node, 'database')
-        # create the database_metadata sub element
-        db_md_node = etree.SubElement(db_node, 'database_metadata', language="en")
-        # titles is required element for database_metadata
-        titles_node = etree.SubElement(db_md_node, 'titles')
-        etree.SubElement(titles_node, 'title').text = "HydroShare Resources"
-        # add publisher element to database_metadata
-        pub_node = etree.SubElement(db_md_node, 'publisher')
-        etree.SubElement(pub_node, 'publisher_name').text = "HydroShare"
+        return funding_references
 
-        # create the dataset sub element, dataset_type can be record or collection, set it to
-        # collection for HydroShare resources
-        dataset_node = etree.SubElement(db_node, 'dataset', dataset_type="record")
-        # create contributors sub element
-        contributors_node = etree.SubElement(dataset_node, 'contributors')
-        # creators are required element for contributors
-        creators = self.metadata.creators.all()
-        first_author = [cr for cr in creators if cr.order == 1][0]
-        create_contributor_node(first_author, sequence="first")
-        other_authors = [cr for cr in creators if cr.order > 1]
-        for auth in other_authors:
-            create_contributor_node(auth, sequence="additional")
+    def get_related_items(self):
+        """
+        Returns two lists:
+        - relatedIdentifiers: list of dictionaries for relatedIdentifiers
+        - relatedItems: list of dictionaries for relatedItems
+        """
+        VALID_RELATION_TYPE_MAP = {
+            RelationTypes.isPartOf: "IsPartOf",
+            RelationTypes.hasPart: "HasPart",
+            RelationTypes.isExecutedBy: "IsSupplementedBy",
+            RelationTypes.isCreatedBy: "IsDocumentedBy",
+            RelationTypes.isVersionOf: "IsVersionOf",
+            RelationTypes.isReplacedBy: "IsNewVersionOf",
+            RelationTypes.isDescribedBy: "IsDescribedBy",
+            RelationTypes.conformsTo: "References",
+            RelationTypes.hasFormat: "HasPart",
+            RelationTypes.isFormatOf: "IsPartOf",
+            RelationTypes.isRequiredBy: "IsRequiredBy",
+            RelationTypes.requires: "Requires",
+            RelationTypes.isReferencedBy: "IsReferencedBy",
+            RelationTypes.references: "References",
+            RelationTypes.replaces: "Replaces",
+            RelationTypes.source: "IsDerivedFrom",
+            RelationTypes.isSimilarTo: "IsIdenticalTo",
+            RelationTypes.relation: "References"
+        }
 
-        # create dataset title
-        dataset_titles_node = etree.SubElement(dataset_node, 'titles')
-        etree.SubElement(dataset_titles_node, 'title').text = self.metadata.title.value
-        # create dataset date sub element
-        database_dates_node = etree.SubElement(dataset_node, 'database_date')
-        # create creation_date sub element
-        create_date_node(date=self.created, date_type="creation_date")
-        # create a publication_date sub element
-        pub_date_meta = self.metadata.dates.all().filter(type='published').first()
-        if pub_date_meta:
-            # this is a published resource - generating crossref xml for updating crossref deposit
-            pub_date = pub_date_meta.start_date
+        RESOURCE_TYPE_MAP = {
+            "CompositeResource": "Dataset",
+            "CollectionResource": "Collection",
+            "ToolResource": "Software",
+            "ModelProgramResource": "Software",
+            "ModelInstanceResource": "Model",
+            "GenericResource": "Dataset",
+            "TimeSeriesResource": "Dataset",
+            "GeographicFeatureResource": "Dataset",
+            "GeographicRasterResource": "Dataset",
+            "MultidimensionalResource": "Dataset",
+            "ScriptResource": "Software",
+            "WebAppResource": "Service"
+        }
+
+        related_identifiers = []
+        related_items = []
+
+        for relation in self.metadata.relations.all():
+            match = re.search(r'(https?://\S+|10\.\d{4,9}/\S+)', relation.value)
+            identifier_value = match.group(0) if match else relation.value
+            identifier_type = "URL" if identifier_value.startswith("http") else "DOI"
+
+            relation_type = VALID_RELATION_TYPE_MAP.get(relation.type)
+
+            related_identifiers.append({
+                "relatedIdentifier": identifier_value,
+                "relatedIdentifierType": identifier_type,
+                "relationType": relation_type
+            })
+
+            related_items.append({
+                "relatedItemType": RESOURCE_TYPE_MAP.get(self.resource_type, "Other"),
+                "relationType": relation_type,
+                "relatedItemIdentifier": {
+                    "relatedItemIdentifierType": identifier_type,
+                    "relatedItemIdentifier": identifier_value
+                }
+            })
+
+        return related_identifiers, related_items
+
+    def get_dates_for_doi(self):
+        """
+        Returns a list of date dictionaries formatted for the DOI creation payload,
+        handling both temporal coverage and metadata dates.
+        """
+        date_mapping = {
+            'created': 'Created',
+            'modified': 'Updated',
+            'published': 'Accepted',
+        }
+        dates = []
+        # Handling temporal coverage date
+        temporal_dates = self.metadata.coverages.filter(type='period').first()
+        if temporal_dates and temporal_dates.value.get('start') and temporal_dates.value.get('end'):
+            # Format temporal coverage date as a range
+            coverage_date = {
+                "date": f"{temporal_dates.value['start']}/{temporal_dates.value['end']}",
+                "dateType": "Coverage"
+            }
+            dates.append(coverage_date)
+
+        # Handling individual metadata dates
+        metadata_dates = self.metadata.dates.all()
+        for date in metadata_dates:
+            if date.type in date_mapping:
+                # Mapping the date types (created, modified, published)
+                mapped_date = {
+                    "date": date.start_date.strftime("%Y-%m-%d"),
+                    "dateType": date_mapping[date.type]
+                }
+                dates.append(mapped_date)
+
+        return dates
+
+    def get_datacite_deposit_json(self, test_mode=False):
+        """
+        Return JSON payload for creating a DOI with DataCite API.
+        Conforms to DataCite REST API for DOI creation: https://support.datacite.org/reference/post_dois
+        """
+        logger = logging.getLogger(__name__)
+
+        if not self.metadata.title:
+            raise ValidationError(f"No title found for resource {self.short_id}")
+        if not self.metadata.creators.count():
+            raise ValidationError(f"No creators found for resource {self.short_id}")
+        if not self.metadata.description or not self.metadata.description.abstract:
+            logger.warning(f"No abstract found for resource {self.short_id}. Using empty string.")
+            self.metadata.description = type('obj', (), {'abstract': ''})()
+
+        # Add "test" to the suffix if in test mode
+        suffix = f"hs.{self.short_id}-test" if test_mode else f"hs.{self.short_id}"
+        doi = f"{settings.DATACITE_PREFIX}/{suffix}"
+
+        payload = {
+            "data": {
+                "type": "dois",
+                "attributes": {
+                    "doi": doi,
+                    "prefix": f"{settings.DATACITE_PREFIX}",
+                    "suffix": suffix,  # Use modified suffix
+                    "event": "publish",
+                    "url": None,
+                    "creators": [],
+                    "titles": [{"title": self.metadata.title.value, "lang": "en"}],
+                    "publisher": {
+                        "name": "Consortium of Universities for the Advancement of Hydrologic Science, Inc",
+                        "lang": "en",
+                        "publisherIdentifier": "https://ror.org/04s2bx355",
+                        "publisherIdentifierScheme": "ROR",
+                        "schemeUri": "https://ror.org"
+                    },
+                    "publicationYear": None,
+                    "subjects": [],
+                    "contributors": [],
+                    "identifiers": [],
+                    "dates": [],
+                    "language": "en",
+                    "types": {
+                        "resourceTypeGeneral": "Dataset",
+                        "resourceType": self.resource_type,
+                        "schemaOrg": "Dataset",
+                        "bibtex": "misc",
+                        "citeproc": "dataset"
+                    },
+                    # "relatedIdentifiers": [],
+                    "relatedItems": [],
+                    "sizes": [],
+                    "formats": [],
+                    "version": None,
+                    "rightsList": [],
+                    "descriptions": [],
+                    "geoLocations": [],
+                    "fundingReferences": [],
+                    "container": {
+                        "type": "DataRepository",
+                        "identifier": "https://www.hydroshare.org",
+                        "identifierType": "URL",
+                        "title": "HydroShare Resources"
+                    },
+                    "contentUrl": [self.bag_url] if hasattr(self, 'bag_url') and self.bag_url else [],
+                    "schemaVersion": "http://datacite.org/schema/kernel-4",
+                    "state": "findable"
+                },
+                "relationships": {
+                    "client": {
+                        "data": {
+                            "type": "repositories",
+                            "id": f"{settings.DATACITE_USERNAME}"
+                        }
+                    }
+                }
+            }
+        }
+
+        pub_date = self.metadata.dates.filter(type='published').first()
+        payload["data"]["attributes"]["publicationYear"] = str(
+            pub_date.start_date.year if pub_date else self.updated.year)
+
+        hs_identifier = self.metadata.identifiers.filter(name='hydroShareIdentifier').first()
+        if hs_identifier:
+            payload["data"]["attributes"]["url"] = hs_identifier.url
         else:
-            # generating crossref xml for registering a new resource in crossref
-            pub_date = self.updated
+            raise ValidationError(f"No hydroShareIdentifier found for resource {self.short_id}")
 
-        create_date_node(date=pub_date, date_type="publication_date")
-        # create update_date sub element
-        create_date_node(date=self.updated, date_type="update_date")
-        # create dataset description sub element
-        c_abstract = clean_abstract(self.metadata.description.abstract)
-        etree.SubElement(dataset_node, 'description').text = c_abstract
-        # funder related elements
-        funders = self.metadata.funding_agencies.all()
-        if funders:
-            funding_references = etree.SubElement(dataset_node, '{%s}program' % fr, name="fundref")
-            for funder in funders:
-                funder_group_node = etree.SubElement(funding_references, '{%s}assertion' % fr, name="fundgroup")
-                funder_name_node = etree.SubElement(funder_group_node, '{%s}assertion' % fr, name="funder_name")
-                funder_name_node.text = funder.agency_name
-                # get funder_id from Crossref funders registry
-                funder_id = get_funder_id(funder.agency_name)
-                if not funder_id:
-                    logger.warning(f"Funder id was not found in Crossref funder registry "
-                                   f"for funder name: {funder.agency_name} for resource: {self.short_id}")
-                if funder_id or funder.agency_url:
-                    id_node = etree.SubElement(funder_name_node, '{%s}assertion' % fr, name="funder_identifier")
-                    if funder_id:
-                        id_node.text = funder_id
-                    else:
-                        id_node.text = funder.agency_url
-                if funder.award_number:
-                    award_node = etree.SubElement(funder_group_node, '{%s}assertion' % fr, name='award_number')
-                    award_node.text = funder.award_number
+        creators = self.metadata.creators.all()
+        first_creator = [cr for cr in creators if cr.order == 1]
+        other_creators = [cr for cr in creators if cr.order > 1]
+        for creator in [first_creator[0]] + other_creators if first_creator else creators:
+            if creator.name:
+                first_name, last_name = self.parse_creator_name(creator)
+                creator_data = {
+                    "name": creator.name,
+                    "nameType": "Personal",
+                    "givenName": first_name,
+                    "familyName": last_name,
+                    "affiliation": [{"name": creator.organization or "CUAHSI"}],
+                    "nameIdentifiers": []
+                }
+                if creator.hydroshare_user_id:
+                    creator_data["nameIdentifiers"].append({
+                        "nameIdentifier": f"https://hydroshare.org{creator.relative_uri}",
+                        "nameIdentifierScheme": "Other",
+                    })
+                if creator.identifiers.get('ORCID'):
+                    creator_data["nameIdentifiers"].append({
+                        "nameIdentifier": creator.identifiers['ORCID'],
+                        "nameIdentifierScheme": "ORCID",
+                        "schemeUri": "https://orcid.org"
+                    })
+                payload["data"]["attributes"]["creators"].append(creator_data)
+            else:
+                creator_data = {
+                    "name": creator.organization or "CUAHSI",
+                    "nameType": "Organizational",
+                    "nameIdentifiers": []
+                }
+                payload["data"]["attributes"]["creators"].append(creator_data)
 
-        rights = self.metadata.rights
-        if rights.url:
-            # create dataset license sub element
-            dataset_licenses_node = etree.SubElement(dataset_node, '{%s}program' % ai, name="AccessIndicators")
-            pub_date_str = pub_date.strftime("%Y-%m-%d")
-            license_node = etree.SubElement(dataset_licenses_node, '{%s}license_ref' % ai, applies_to="vor",
-                                            start_date=pub_date_str)
-            license_node.text = rights.url
+        payload["data"]["attributes"]["contributors"] = self.get_contributor_data(self)
 
-        # doi_data is required element for dataset
-        doi_data_node = etree.SubElement(dataset_node, 'doi_data')
-        res_doi = get_activated_doi(self.doi)
-        idx = res_doi.find('10.4211')
-        if idx >= 0:
-            res_doi = res_doi[idx:]
-        etree.SubElement(doi_data_node, 'doi').text = res_doi
-        res_url = self.metadata.identifiers.all().filter(name='hydroShareIdentifier')[0].url
-        etree.SubElement(doi_data_node, 'resource').text = res_url
+        for subject in self.metadata.subjects.all():
+            payload["data"]["attributes"]["subjects"].append({
+                "subject": subject.value,
+            })
 
-        return '<?xml version="1.0" encoding="UTF-8"?>\n' + etree.tostring(
-            ROOT, encoding='UTF-8', pretty_print=pretty_print).decode()
+        payload["data"]["attributes"]["dates"] = self.get_dates_for_doi()
+
+        if self.metadata.description and self.metadata.description.abstract:
+            payload["data"]["attributes"]["descriptions"] = [
+                {
+                    "description": self.metadata.description.abstract,
+                    "descriptionType": "Abstract",
+                    "lang": "en"
+                }
+            ]
+
+        if self.metadata.rights and self.metadata.rights.url:
+            rights_data = {
+                "rights": self.metadata.rights.statement[:2000],
+                "rightsUri": self.metadata.rights.url
+            }
+            if pub_date:
+                rights_data["rightsUriStartDate"] = pub_date.start_date.strftime("%Y-%m-%d")
+            payload["data"]["attributes"]["rightsList"] = [rights_data]
+
+        related_identifiers, related_items = self.get_related_items()
+        # payload["data"]["attributes"]["relatedIdentifiers"] = related_identifiers
+        payload["data"]["attributes"]["relatedItems"] = related_items
+
+        for coverage in self.metadata.coverages.all():
+            if coverage.type == 'box':
+                box_values = coverage.value
+                if all(k in box_values for k in ('westlimit', 'eastlimit', 'southlimit', 'northlimit')):
+                    payload["data"]["attributes"].setdefault("geoLocations", []).append({
+                        "geoLocationBox": {
+                            "westBoundLongitude": str(box_values['westlimit']),
+                            "eastBoundLongitude": str(box_values['eastlimit']),
+                            "southBoundLatitude": str(box_values['southlimit']),
+                            "northBoundLatitude": str(box_values['northlimit'])
+                        }
+                    })
+            elif coverage.type == 'point':
+                point_values = coverage.value
+                longitude = point_values.get('longitude', point_values.get('east'))
+                latitude = point_values.get('latitude', point_values.get('north'))
+
+                if longitude is not None and latitude is not None:
+                    geo_location = {
+                        "geoLocationPoint": {
+                            "pointLongitude": str(longitude),
+                            "pointLatitude": str(latitude)
+                        }
+                    }
+                    if point_values.get('name'):
+                        geo_location["geoLocationPlace"] = point_values['name']
+
+                    payload["data"]["attributes"].setdefault("geoLocations", []).append(geo_location)
+
+        payload["data"]["attributes"]["fundingReferences"] = self.get_funding_references(self)
+
+        for format_obj in self.metadata.formats.all():
+            payload["data"]["attributes"]["formats"].append(format_obj.value)
+
+        all_identifiers = self.metadata.identifiers.all()
+
+        for identifier in all_identifiers:
+            if identifier.name == 'doi':
+                payload["data"]["attributes"].setdefault("identifiers", []).append({
+                    "identifier": identifier.url,
+                    "identifierType": identifier.name
+                })
+            else:
+                payload["data"]["attributes"].setdefault("alternateIdentifiers", []).append({
+                    "alternateIdentifier": identifier.url,
+                    "alternateIdentifierType": identifier.name
+                })
+
+        # if self.metadata.citation and hasattr(self.metadata.citation, 'value'):
+        #     payload["data"]["attributes"]["identifiers"].append({
+        #         "alternateIdentifier": self.metadata.citation.value,
+        #         "alternateIdentifierType": "Citation"
+        #     })
+
+        if hasattr(self, 'size') and self.size:
+            payload["data"]["attributes"]["sizes"].append(f"{self.size} bytes")
+
+        if hasattr(self, 'version') and self.version:
+            payload["data"]["attributes"]["version"] = str(self.version)
+
+        return json.dumps(payload, indent=2)
 
     @property
     def size(self):
-        """Return the total size of all data files in iRODS.
+        """Return the total size of all data files in S3.
 
         This size does not include metadata. Just files. Specifically,
         resourcemetadata.xml, systemmetadata.xml are not included in this
         size estimate.
 
-        Raises SessionException if iRODS fails.
+        Raises SessionException if S3 fails.
         """
         # trigger file size read for files that haven't been set yet
         res_size = 0
@@ -4184,7 +5194,7 @@ class BaseResource(Page, AbstractResource):
 
     @property
     def discovery_content_type(self):
-        """Return name used for the content type in discovery/solr search."""
+        """Return name used for the content type in discovery search."""
         return self.get_content_model().display_name
 
     @property
@@ -4260,8 +5270,9 @@ class BaseResource(Page, AbstractResource):
             replace_relation_meta = resource.metadata.relations.all().filter(type=RelationTypes.isReplacedBy).first()
             if replace_relation_meta is not None:
                 version_citation = replace_relation_meta.value
-                if '/resource/' in version_citation:
-                    version_res_id = version_citation.split('/resource/')[-1]
+                match = RESOURCE_ID_RE.search(version_citation)
+                if match:
+                    version_res_id = match.group(1)
                     try:
                         new_version_res = get_resource_by_shortkey(version_res_id, or_404=False)
                         replaced_by_resources.append(new_version_res)
@@ -4352,10 +5363,25 @@ class BaseResource(Page, AbstractResource):
             relation_updated = False
             if relation_meta_obj.value and '/resource/' in relation_meta_obj.value:
                 version_citation = relation_meta_obj.value
-                version_res_id = version_citation.split('/resource/')[-1]
+                match = RESOURCE_ID_RE.search(version_citation)
+                if not match:
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        f"update_relation_meta: skipping {relation_meta_obj.type} relation "
+                        f"(id={relation_meta_obj.id}) on resource {self.short_id} — "
+                        f"could not extract resource ID from stored value: {relation_meta_obj.value[:200]!r}"
+                    )
+                    return relation_updated
+                version_res_id = match.group(1)
                 try:
                     version_res = get_resource_by_shortkey(version_res_id, or_404=False)
                 except BaseResource.DoesNotExist:
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        f"update_relation_meta: deleting {relation_meta_obj.type} relation "
+                        f"(id={relation_meta_obj.id}) on resource {self.short_id} — "
+                        f"linked resource id '{version_res_id}' does not exist."
+                    )
                     relation_meta_obj.delete()
                     relation_updated = True
                     return relation_updated
@@ -4386,6 +5412,7 @@ class BaseResource(Page, AbstractResource):
         if any([replace_relation_updated, part_of_relation_updated, has_part_relation_updated]):
             self.setAVU("bag_modified", True)
             self.setAVU("metadata_dirty", True)
+            self.refresh_from_db(fields=['cached_metadata'])
 
     def get_non_preferred_path_names(self):
         """Returns a list of file/folder paths that do not meet hydroshare file/folder preferred naming convention"""
@@ -4404,7 +5431,7 @@ class BaseResource(Page, AbstractResource):
                 find_non_preferred_folder_paths(subdir_path)
 
         not_preferred_paths = []
-        istorage = self.get_irods_storage()
+        istorage = self.get_s3_storage()
         # check for non-conforming file names
         for res_file in self.files.all():
             short_path = res_file.short_path
@@ -4421,32 +5448,6 @@ class BaseResource(Page, AbstractResource):
             dir_path = dir_path[len(self.file_path) + 1:]
         return dir_path
 
-    def update_crossref_deposit(self):
-        """
-        Update crossref deposit xml file for this published resource
-        Used when metadata (abstract or funding agency) for a published resource is updated
-        """
-        from hs_core.tasks import update_crossref_meta_deposit
-
-        if not self.raccess.published:
-            err_msg = "Crossref deposit can be updated only for a published resource. "
-            err_msg += f"Resource {self.short_id} is not a published resource."
-            raise ValidationError(err_msg)
-
-        if self.doi.endswith(self.short_id):
-            # doi has no crossref status
-            self.extra_data[CrossRefUpdate.UPDATE.value] = 'False'
-            update_crossref_meta_deposit.apply_async((self.short_id,))
-
-        # check for both 'pending' and 'update_pending' status in doi
-        if CrossRefSubmissionStatus.PENDING in self.doi:
-            # setting this flag will update the crossref deposit when the hourly celery task runs
-            self.extra_data[CrossRefUpdate.UPDATE.value] = 'True'
-
-        # if the resource crossref deposit is in a 'failure' or 'update_failure' state, then update of the
-        # crossref deposit will be attempted when the hourly celery task runs
-        self.save()
-
 
 old_get_content_model = Page.get_content_model
 
@@ -4457,7 +5458,7 @@ def new_get_content_model(self):
     content_model = self.content_model
     if content_model.endswith('resource'):
         rt = [rt for rt in get_resource_types() if rt._meta.model_name == content_model][0]
-        return rt.objects.get(id=self.id)
+        return rt.objects.filter(id=self.id).select_related('raccess', 'quota_holder', 'rlabels').first()
     return old_get_content_model(self)
 
 
@@ -4504,7 +5505,7 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
     @property
     def title(self):
         """Return the first title object from metadata."""
-        return self._title.all()[0]
+        return self._title.all().first()
 
     @property
     def description(self):
@@ -4726,25 +5727,26 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
         This method needs to be overriden by any subclass of this class
         if they implement additional metadata elements that are required
         """
-        if not self.title:
+        resource = self.resource
+        if not resource.cached_metadata.get('title', {}):
             return False
-        elif self.title.value.lower() == 'untitled resource':
-            return False
-
-        if not self.description:
-            return False
-        elif len(self.description.abstract.strip()) == 0:
+        elif resource.cached_metadata['title']['value'].lower() == 'untitled resource':
             return False
 
-        if self.creators.count() == 0:
+        if not resource.cached_metadata.get('abstract', {}):
+            return False
+        elif len(resource.cached_metadata['abstract']['value'].strip()) == 0:
             return False
 
-        if not self.rights:
-            return False
-        elif len(self.rights.statement.strip()) == 0:
+        if not resource.cached_metadata.get('creators', []):
             return False
 
-        if self.subjects.count() == 0:
+        if not resource.cached_metadata.get('rights', {}):
+            return False
+        elif len(resource.cached_metadata['rights']['statement'].strip()) == 0:
+            return False
+
+        if not resource.cached_metadata.get('subjects', []):
             return False
 
         return True
@@ -4760,25 +5762,30 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
         if desired_state not in resource_states:
             raise ValidationError(f"Desired resource state is not in: {','.join(resource_states)}")
 
+        resource = self.resource
         missing_required_elements = []
         if desired_state != 'published':
-            if not self.title:
+            # check for title, abstract, rights, and keywords using cached_metadata
+            if not resource.cached_metadata.get('title', {}):
                 missing_required_elements.append('Title (at least 30 characters)')
-            elif self.title.value.lower() == 'untitled resource':
+            elif resource.cached_metadata['title']['value'].lower() == 'untitled resource':
                 missing_required_elements.append('Title (at least 30 characters)')
-            if not self.description:
+            if not resource.cached_metadata.get('abstract', {}):
                 missing_required_elements.append('Abstract (at least 150 characters)')
-            if not self.rights:
+            if not resource.cached_metadata.get('rights', {}):
                 missing_required_elements.append('Rights')
-            if self.subjects.count() == 0:
+            if not resource.cached_metadata.get('subjects', []):
                 missing_required_elements.append('Keywords (at least 3)')
         else:
-            if not self.title or len(self.title.value) < 30:
+            # check for title, abstract, and keywords using cached_metadata
+            cached_metadata = resource.cached_metadata
+            if not cached_metadata.get('title', {}) or len(cached_metadata['title']['value']) < 30:
                 missing_required_elements.append('The title must be at least 30 characters.')
-            if not self.description or len(self.description.abstract) < 150:
+            if not cached_metadata.get('abstract', {}) or len(cached_metadata['abstract']['value']) < 150:
                 missing_required_elements.append('The abstract must be at least 150 characters.')
-            if self.subjects.count() < 3:
+            if not cached_metadata.get('subjects', []) or len(cached_metadata['subjects']) < 3:
                 missing_required_elements.append('You must include at least 3 keywords.')
+
         return missing_required_elements
 
     def get_recommended_missing_elements(self):
@@ -4789,13 +5796,17 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
         """
 
         missing_recommended_elements = []
-        if not self.funding_agencies.count():
+        resource = self.resource
+        if not resource.cached_metadata.get('funding_agencies', []):
             missing_recommended_elements.append('Funding Agency')
-        if not self.resource.readme_file and self.resource.resource_type == "CompositeResource":
+
+        if not resource.readme_file and resource.resource_type == "CompositeResource":
             missing_recommended_elements.append('Readme file containing variables, '
                                                 'abbreviations/acronyms, and non-standard file formats')
-        if not self.coverages.count():
+        if not resource.cached_metadata.get('spatial_coverage', {}) and \
+                not resource.cached_metadata.get('temporal_coverage', {}):
             missing_recommended_elements.append('Coverage that describes locations that are related to the dataset')
+
         return missing_recommended_elements
 
     def delete_all_elements(self):
@@ -5004,9 +6015,7 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
                 if date_type and date_type not in ('modified', 'published'):
                     raise ValidationError("{} date can't be created for a published resource".format(date_type))
         element = model_type.model_class().create(**kwargs)
-        if resource.raccess.published:
-            if element_model_name in ('fundingagency',):
-                resource.update_crossref_deposit()
+
         return element
 
     def update_element(self, element_model_name, element_id, **kwargs):
@@ -5023,9 +6032,6 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
                 if date_type and date_type != 'modified':
                     raise ValidationError("{} date can't be updated for a published resource".format(date_type))
         model_type.model_class().update(element_id, **kwargs)
-        if resource.raccess.published:
-            if element_model_name in ('description', 'fundingagency',):
-                resource.update_crossref_deposit()
 
     def delete_element(self, element_model_name, element_id):
         """Delete Metadata element."""
@@ -5036,9 +6042,6 @@ class CoreMetaData(models.Model, RDF_MetaData_Mixin):
             if element_model_name not in ('subject', 'contributor', 'source', 'relation', 'fundingagency', 'format'):
                 raise ValidationError("{} can't be deleted for a published resource".format(element_model_name))
         model_type.model_class().remove(element_id)
-        if resource.raccess.published:
-            if element_model_name in ('fundingagency',):
-                resource.update_crossref_deposit()
 
     def _get_metadata_element_model_type(self, element_model_name):
         """Get type of metadata element based on model type."""
@@ -5184,88 +6187,3 @@ def resource_creation_signal_handler(sender, instance, created, **kwargs):
 def resource_update_signal_handler(sender, instance, created, **kwargs):
     """Do nothing (noop)."""
     pass
-
-
-@receiver(tus_upload_finished_signal)
-def tus_upload_finished_handler(sender, **kwargs):
-    from hs_core.views.utils import create_folder
-    from rest_framework.exceptions import ValidationError as DRFValidationError
-    """Handle the tus upload finished signal.
-
-    Ingest the files from the TUS_DESTINATION_DIR into the resource.
-
-    https://github.com/alican/django-tus/blob/master/django_tus/signals.py
-    This signal provides the following keyword arguments:
-    metadata
-    filename
-    upload_file_path
-    file_size
-    upload_url
-    destination_folder
-    """
-    from hs_core import hydroshare
-    logger = logging.getLogger(__name__)
-    metadata = kwargs['metadata']
-    tus_destination_folder = kwargs['destination_folder']
-    hs_res_id = metadata['hs_res_id']
-    original_filename = metadata['original_file_name']
-
-    where_tus_put_it = os.path.join(tus_destination_folder, original_filename)
-
-    if original_filename != kwargs['filename']:
-        # rename the file
-        chunk_file_path = os.path.join(tus_destination_folder, kwargs['filename'])
-        os.rename(chunk_file_path, where_tus_put_it)
-
-    # create a file object for the uploaded file
-    file_obj = File(open(where_tus_put_it, 'rb'), name=original_filename)
-
-    resource = hydroshare.utils.get_resource_by_shortkey(hs_res_id)
-
-    eventual_relative_path = ''
-
-    try:
-        # see if there is a path within data/contents that the file should be uploaded to
-        existing_path_in_resource = metadata.get('existing_path_in_resource', '')
-        existing_path_in_resource = json.loads(existing_path_in_resource).get("path")
-        if existing_path_in_resource:
-            # in this case, we are uploading to an existing folder in the resource
-            # existing_path_in_resource is a list of folder names
-            # append them into a path
-            for folder in existing_path_in_resource:
-                eventual_relative_path += folder + '/'
-    except Exception as ex:
-        logger.info(f"Existing path in resource not found: {str(ex)}")
-
-    # handle the case that a folder was uploaded instead of a single file
-    # use the metadata.relativePath to rebuild the folder structure
-    path_within_uploaded_folder = metadata.get('relativePath', '')
-    # path_within_resource_contents will include the name of the file, so we need to remove it
-    path_within_uploaded_folder = os.path.dirname(path_within_uploaded_folder)
-    if path_within_uploaded_folder:
-        eventual_relative_path += path_within_uploaded_folder
-        file_folder = f'data/contents/{eventual_relative_path}'
-        try:
-            create_folder(res_id=hs_res_id, folder_path=file_folder)
-        except DRFValidationError as ex:
-            logger.info(f"Folder {file_folder} already exists for resource {hs_res_id}: {str(ex)}")
-
-    try:
-        hydroshare.utils.resource_file_add_pre_process(
-            resource=resource,
-            files=[file_obj],
-            user=resource.creator,
-            folder=eventual_relative_path,
-        )
-        hydroshare.utils.resource_file_add_process(
-            resource=resource,
-            files=[file_obj],
-            user=resource.creator,
-            folder=eventual_relative_path,
-        )
-        # remove the uploaded file
-        os.remove(where_tus_put_it)
-    except (hydroshare.utils.ResourceFileSizeException,
-            hydroshare.utils.ResourceFileValidationException,
-            Exception) as ex:
-        logger.error(ex)

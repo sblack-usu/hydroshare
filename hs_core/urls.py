@@ -31,6 +31,11 @@ urlpatterns = [
         name="delete_metadata_element",
     ),
     re_path(
+        r'^_internal/(?P<resource_id>[0-9a-f-]+)/(?P<coverage_type>[A-Za-z]+)/delete-coverage/$',
+        views.delete_resource_coverage,
+        name="delete_resource_coverage"
+    ),
+    re_path(
         r"^_internal/(?P<shortkey>[0-9a-f-]+)/delete-author/(?P<element_id>[A-z0-9]+)/$",
         views.delete_author,
         name="delete_author",
@@ -264,14 +269,19 @@ urlpatterns = [
         views.resource_folder_hierarchy.data_store_remove_folder,
     ),
     re_path(
-        r"^_internal/update_quota_usage/(?P<username>[\w.@+-]+)/$",
-        views.update_quota_usage,
-        name="update_quota_usage",
-    ),
-    re_path(
         r"^_internal/(?P<shortkey>[0-9a-f-]+)/non-preferred-paths/$",
         views.get_non_preferred_paths,
         name="get_non_preferred_paths",
+    ),
+    re_path(
+        r"^_internal/(?P<shortkey>[0-9a-f-]+)/missing-file-type-metadata/$",
+        views.get_missing_file_type_metadata,
+        name="get_missing_file_type_metadata",
+    ),
+    re_path(
+        r"^_internal/(?P<shortkey>[0-9a-f-]+)/manage-access-data/$",
+        views.get_manage_access_data,
+        name="get_manage_access_data",
     ),
     path(
         "_internal/get_tasks_by_user/",

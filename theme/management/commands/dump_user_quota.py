@@ -39,7 +39,6 @@ class Command(BaseCommand):
             'Remaining quota value',
             'Django UserQuota model DataZone value',
             'Quota unit',
-            'Grace period ends',
             'DataZone Bagit AVU Size (bytes)',
             'DataZone Bagit AVU Converted Size',
         ]
@@ -52,7 +51,7 @@ class Command(BaseCommand):
         data = []
         errors = []
         for uq in user_quotas:
-            used = uq.used_value
+            used = uq.data_zone_value
             user = uq.user
             allocated = uq.allocated_value
             if exceeded and used < allocated:
@@ -76,7 +75,6 @@ class Command(BaseCommand):
                 uq.remaining,
                 uq.data_zone_value,
                 uq.unit,
-                uq.grace_period_ends,
                 dz_bytes,
                 dz,
             ]

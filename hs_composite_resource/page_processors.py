@@ -19,19 +19,17 @@ def landing_page(request, page):
     """
     content_model = page.get_content_model()
     edit_resource = page_processors.check_resource_mode(request)
-    context = page_processors.get_page_context(page, request.user, resource_edit=edit_resource,
-                                               extended_metadata_layout=None, request=request)
+    context = page_processors.get_page_context(
+        page, request.user, resource_edit=edit_resource,
+        extended_metadata_layout=None, request=request, content_model=content_model)
 
     if isinstance(context, HttpResponseRedirect):
         # sending user to login page
         return context
 
-    file_type_missing_metadata = {'file_type_missing_metadata':
-                                  content_model.get_missing_file_type_metadata_info()}
-    context.update(file_type_missing_metadata)
     if content_model.repaired:
         cuttoff_time = timezone.now() - timedelta(days=7)
-        repaired = content_model.repaired >= cuttoff_time,
+        repaired = content_model.repaired >= cuttoff_time
     else:
         repaired = False
     update = {

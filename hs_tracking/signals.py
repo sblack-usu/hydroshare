@@ -8,7 +8,7 @@ from hs_core.hydroshare.utils import current_site_url
 
 from .models import Session
 from .models import Variable
-from .utils import get_std_log_fields
+from .utils import get_std_log_fields, skip_non_human
 
 
 @receiver(user_logged_in, dispatch_uid='id_capture_login')
@@ -58,7 +58,8 @@ def get_common_download_fields(**kwargs):
     # MakeDataCount also requires the following metadata about the resource:
     res_metadata = {
         'title': kwargs['resource'].title,
-        'creators': " ;".join(str(name) for name in kwargs['resource'].metadata.creators.only('name').all()),
+        'creators': " ;".join(str(creator.name) if creator.name else str(creator.organization) for creator in
+                              kwargs['resource'].metadata.creators.only('name', 'organization').all()),
         'is_replaced_by': kwargs['resource'].get_relation_version_res_url(RelationTypes.isReplacedBy) or None,
         'is_version_of': kwargs['resource'].get_relation_version_res_url(RelationTypes.isVersionOf) or None,
         'resource_url': current_site_url() + kwargs['resource'].absolute_url
@@ -78,9 +79,8 @@ def capture_download(**kwargs):
     if 'request' not in list(kwargs.keys()):
         return
 
-    # exit early if not human (necessary b/c this action does not require log in)
-    is_human = getattr(kwargs['request'], 'is_human', False)
-    if not is_human:
+    # optionally exit early if not human (see TRACKING_FILTER_NON_HUMAN)
+    if skip_non_human(kwargs['request']):
         return
 
     fields, session = get_common_download_fields(**kwargs)
@@ -103,9 +103,8 @@ def capture_resource_download(**kwargs):
     if 'request' not in list(kwargs.keys()):
         return
 
-    # exit early if not human (necessary b/c this action does not require log in)
-    is_human = getattr(kwargs['request'], 'is_human', False)
-    if not is_human:
+    # optionally exit early if not human (see TRACKING_FILTER_NON_HUMAN)
+    if skip_non_human(kwargs['request']):
         return
 
     fields, session = get_common_download_fields(**kwargs)

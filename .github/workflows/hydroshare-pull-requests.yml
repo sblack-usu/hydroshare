@@ -12,11 +12,27 @@ jobs:
   hydroshare-pull-request-tests:
 
     runs-on: ubuntu-latest
-    #env:
-    #  COVERAGE_TOTAL: 10
-
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DATACITE_USERNAME: ${{ secrets.DATACITE_USERNAME }}
+      DATACITE_PASSWORD: ${{ secrets.DATACITE_PASSWORD }}
     steps:
     - uses: actions/checkout@v4
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: projects/518349169741/locations/global/workloadIdentityPools/github-actions/providers/github
+        service_account: artifact-puller@hydroshare-403701.iam.gserviceaccount.com
+
+    - name: Set up Google Cloud CLI
+      uses: google-github-actions/setup-gcloud@v2
+
+    - name: Configure Docker for Artifact Registry
+      run: |
+        gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
 
     - name: Run flake8
       run: |
@@ -25,7 +41,7 @@ jobs:
 
     - name: Install Docker Compose
       run: |
-        sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+        sudo curl -L "https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
         sudo chmod +x /usr/local/bin/docker-compose
 
     - name: Setup HydroShare
@@ -36,21 +52,3 @@ jobs:
     - name: Run HydroShare Tests
       run: |
         docker exec hydroshare ./run-tests-jenkins
-    
-    - name: Publish Test Results
-      uses: EnricoMi/publish-unit-test-result-action/linux@v2
-      if: always()
-      with:
-        files: |
-          nosetests.xml
-          pytests.xml
-    
-    # archive the test results
-    - name: Archive Test Results
-      uses: actions/upload-artifact@v4
-      with:
-        name: test-results
-        path: |
-          nosetests.xml
-          pytests.xml
-          coverage.xml

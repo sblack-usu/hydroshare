@@ -10,8 +10,10 @@ from mezzanine.pages.views import page
 import hs_communities.views.communities
 from hs_core import autocomplete_light_registry as alr
 from hs_core import views as hs_core_views
+from hs_core.views.llms_txt import llms_txt
 from hs_core.views.oauth2_view import GroupAuthorizationView
-from hs_discover.views import SearchAPI, SearchView
+from hs_core.views.robots_txt import robots_txt
+from hs_discover.views import AtlasSearchView
 from hs_rest_api2.urls import hsapi2_urlpatterns
 from hs_rest_api.urls import hsapi_urlpatterns
 from hs_sitemap.views import sitemap
@@ -59,6 +61,7 @@ urlpatterns += i18n_patterns(
     path("tracking/", tracking.UseTrackingView.as_view(), name="tracking"),
     path("tracking/applaunch/", tracking.AppLaunch.as_view(), name="tracking-applaunch"),
     path("user/", theme.UserProfileView.as_view()),
+    path("csrf-cookie/", theme.csrf_cookie_view, name="csrf_cookie"),
     re_path(r"^user/(?P<user>.*)/", theme.UserProfileView.as_view()),
     path("comment/", theme.comment),
     re_path(
@@ -114,10 +117,10 @@ urlpatterns += i18n_patterns(
         name="email_verify_password_reset",
     ),
     re_path(r"^verify/(?P<token>[0-9a-zA-Z:_\-]*)/", hs_core_views.verify),
-    path("django_irods/", include("django_irods.urls")),
+    path("django_s3/", include("django_s3.urls")),
+    path("django_irods/", include("django_s3.urls")),
     # path("autocomplete/", include("autocomplete_light.urls")),
-    path("discoverapi/", SearchAPI.as_view(), name="DiscoverAPI"),
-    path("search/", SearchView.as_view(), name="Discover"),
+    path("search/", AtlasSearchView.as_view(), name="Discover"),
     path(
         "topics/",
         hs_communities.views.communities.TopicsView.as_view(),
@@ -191,9 +194,9 @@ urlpatterns += [
     path("hs_metrics/", include("hs_metrics.urls")),
 ]
 
-# robots.txt URLs for django-robots
 urlpatterns += [
-    re_path(r"robots\.txt", include("robots.urls")),
+    path("robots.txt", robots_txt, name="robots_txt"),
+    path("llms.txt", llms_txt, name="llms_txt"),
 ]
 from django.views.static import serve  # noqa
 
@@ -247,6 +250,7 @@ urlpatterns += [
     # Override Mezzanine URLs here, before the Mezzanine URL include
     re_path("^accounts/signup/", theme.signup),
     re_path("^accounts/verify/(?P<uidb36>[-\w]+)/(?P<token>[-\w]+)", theme.signup_verify), # noqa
+    re_path("^accounts/login/", theme.login),
     # MEZZANINE'S URLS
     # ----------------
     # ADD YOUR OWN URLPATTERNS *ABOVE* THE LINE BELOW.

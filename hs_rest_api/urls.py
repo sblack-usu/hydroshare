@@ -13,9 +13,9 @@ from drf_yasg import openapi
 from rest_framework import permissions
 
 from .resources.quota_holder import get_quota_holder_bucket
-
-from .discovery import DiscoverSearchView
 from .views.resource_share import ShareResourceGroup, ShareResourceUser
+from .views.service_account_minio import MinIOResourceBucketAndPrefix, MinIOServiceAccounts, MinIOServiceAccountsDelete
+from .discovery_atlas import search as discovery_atlas_search, typeahead as discovery_atlas_typeahead
 
 hsapi_urlpatterns = [
     path('hsapi/', include('hs_rest_api.urls')),
@@ -79,6 +79,15 @@ urlpatterns = [
 
     re_path(r'^resource/(?P<pk>[0-9a-f-]+)/share/(?P<privilege>[a-z]+)/user/(?P<user_id>[\w.@+-]+)/$',
             ShareResourceUser.as_view(), name='share_resource_user_public'),
+
+    path('user/service/accounts/s3/', MinIOServiceAccounts.as_view(),
+         name='minio_service_accounts'),
+
+    re_path(r'user/service/accounts/s3/(?P<access_key>[^/]+)', MinIOServiceAccountsDelete.as_view(),
+            name='minio_service_accounts_delete'),
+
+    re_path(r'^resource/s3/(?P<pk>[0-9a-f-]+)/$', MinIOResourceBucketAndPrefix.as_view(),
+            name='minio_resource_bucket_and_prefix'),
 
     # DEPRECATED: use form above instead
     re_path(r'^resource/accessRules/(?P<pk>[0-9a-f-]+)/$',
@@ -210,8 +219,6 @@ urlpatterns = [
             core_views.resource_access_api.ResourceAccessUpdateDelete.as_view(),
             name='get_update_delete_resource_access'),
 
-    path('resource/search', DiscoverSearchView.as_view({'get': 'list'}), name='discover-hsapi'),
-
     # Gets a list of metadata template schema file names for model program aggregation
     path('modelprogram/template/meta/schemas/', file_type_views.list_model_program_template_metadata_schemas,
          name='list_model_program_template_meta_schemas'),
@@ -245,6 +252,6 @@ urlpatterns = [
 
     re_path(r'^resource/(?P<resource_id>[0-9a-f]+)/quota_holder_bucket_name/$', get_quota_holder_bucket),
 
-    path("tus/", core_views.resource_rest_api.CustomTusUpload.as_view(), name='tus_upload'),
-    path("tus/<uuid:resource_id>", core_views.resource_rest_api.CustomTusUpload.as_view(), name='tus_upload_chunks'),
+    path('discovery-atlas/search', discovery_atlas_search, name='discover-hsapi-search'),
+    path('discovery-atlas/typeahead', discovery_atlas_typeahead, name='discover-hsapi-typeahead'),
 ]

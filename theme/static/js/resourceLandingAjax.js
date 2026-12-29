@@ -195,7 +195,7 @@ function metadata_update_ajax_submit(form_id){
                 // file type 'coverage' element gets updated for composite resource
                 if ((json_response.element_name.toLowerCase() === 'site' && resourceType === 'Time Series') ||
                     ((json_response.element_name.toLowerCase() === 'coverage' ||
-                    json_response.element_name.toLowerCase() === 'site') && resourceType === 'Resource')){
+                    json_response.element_name.toLowerCase() === 'site') && (resourceType === 'Resource' || resourceType === 'Collection'))){
                     const element_type = json_response.element_type?.toLowerCase() || '';
                     if (element_type === 'period' && json_response.hasOwnProperty('temporal_coverage')){
                         var temporalCoverage = json_response.temporal_coverage;
@@ -220,7 +220,7 @@ function metadata_update_ajax_submit(form_id){
                         else {
                            $("#btn-update-resource-spatial-coverage").hide();
                         }
-                        if(resourceType === 'Resource') {
+                        if(resourceType === 'Resource' || resourceType === 'Collection') {
                             // show/hide spatial coverage delete option for resource
                             setResourceSpatialCoverageDeleteOption();
                         }
@@ -348,6 +348,7 @@ function showCompletedMessage(json_response) {
             }
             if (showMetaStatus) {
                 let sufficient = json_response.metadata_status.toLowerCase().indexOf("insufficient") == -1;
+
                 if (sufficient && manageAccessApp.canChangeResourceFlags) {
                     manageAccessApp.$data.canBePublicDiscoverable = true;
                     let resourceType = RES_TYPE;
@@ -373,8 +374,10 @@ function showCompletedMessage(json_response) {
                         }
                     }
                     $("#missing-metadata-or-file:not(.persistent)").fadeOut();
-                    $("#missing-metadata-file-type:not(.persistent)").fadeOut();
-                } else {
+                    $("#missing-metadata-file-type-container .alert:not(.persistent)").fadeOut();
+                } else if (!sufficient) {
+                    // Only call onMetadataInsufficient if metadata is actually insufficient
+                    // Don't call it just because user can't change resource flags
                     manageAccessApp.onMetadataInsufficient();
                 }
             }
@@ -769,7 +772,7 @@ function get_aggregation_folder_struct(aggregation) {
 }
 
 // This method is called to refresh the loader with the most recent structure after every other call
-function get_irods_folder_struct_ajax_submit(res_id, store_path) {
+function get_folder_struct_ajax_submit(res_id, store_path) {
     $("#fb-files-container, #fb-files-container").css("cursor", "progress");
 
     return $.ajax({
@@ -859,6 +862,15 @@ function get_irods_folder_struct_ajax_submit(res_id, store_path) {
 
             if (can_be_public) {
                 $("#missing-metadata-or-file:not(.persistent)").fadeOut();
+                // Update the Vue.js manage-access component
+                if (typeof manageAccessApp !== 'undefined' && manageAccessApp.canChangeResourceFlags) {
+                    manageAccessApp.$data.canBePublicDiscoverable = !!can_be_public;
+                }
+            } else {
+                // Resource cannot be public/discoverable (e.g., no files or insufficient metadata)
+                if (typeof manageAccessApp !== 'undefined') {
+                    manageAccessApp.onMetadataInsufficient();
+                }
             }
 
             onSort();
@@ -874,13 +886,13 @@ function get_irods_folder_struct_ajax_submit(res_id, store_path) {
                     $('.dz-input').hide();
                     $(".fb-upload-caption").toggleClass("hidden", true);
                     $(".upload-toggle").toggleClass("hidden", true);
-                    $("#irods-group").toggleClass("hidden", true);
+                    $("#hs-group").toggleClass("hidden", true);
                 }
                 else {
                     $('.dz-input').show();
                     $(".fb-upload-caption").toggleClass("hidden", false);
                     $(".upload-toggle").toggleClass("hidden", false);
-                    $("#irods-group").toggleClass("hidden", false);
+                    $("#hs-group").toggleClass("hidden", false);
                 }
             }
 
@@ -902,7 +914,7 @@ function get_irods_folder_struct_ajax_submit(res_id, store_path) {
     });
 }
 
-function zip_irods_folder_ajax_submit(res_id, input_coll_path, fileName) {
+function zip_folder_ajax_submit(res_id, input_coll_path, fileName) {
     $("#fb-files-container, #fb-files-container").css("cursor", "progress");
     return $.ajax({
         type: "POST",
@@ -947,7 +959,7 @@ function zip_by_aggregation_file_ajax_submit(res_id, aggregationPath, zipFileNam
     });
 }
 
-function unzip_irods_file_ajax_submit(res_id, zip_with_rel_path, overwrite, unzip_to_folder) {
+function unzip_file_ajax_submit(res_id, zip_with_rel_path, overwrite, unzip_to_folder) {
     $("#fb-files-container, #fb-files-container").css("cursor", "progress");
     return $.ajax({
         type: "POST",
@@ -975,7 +987,7 @@ function unzip_irods_file_ajax_submit(res_id, zip_with_rel_path, overwrite, unzi
     });
 }
 
-function create_irods_folder_ajax_submit(res_id, folder_path) {
+function create_folder_ajax_submit(res_id, folder_path) {
     $("#fb-files-container, #fb-files-container").css("cursor", "progress");
     return $.ajax({
         type: "POST",

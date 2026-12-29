@@ -2,6 +2,7 @@
 import os
 import tempfile
 from unittest import TestCase
+from unittest.mock import patch
 
 from django.contrib.auth.models import Group
 from rdflib import Graph, URIRef
@@ -11,7 +12,7 @@ from rdflib.namespace import DCTERMS, RDF, DC
 from hs_core import hydroshare
 from hs_core.hs_rdf import HSTERMS
 from hs_core.hydroshare import resource, current_site_url
-from hs_core.testing import MockIRODSTestCaseMixin
+from hs_core.testing import MockS3TestCaseMixin
 from hs_core.tests.api.utils import prepare_resource as prepare_resource_util
 from hs_file_types.models import (
     GenericLogicalFile,
@@ -71,14 +72,14 @@ def compare_metadatas(self, short_id, new_metadata_str, original_metadata_file):
     self.assertEqual(graph_len(new_graph) + 2, original_count)
 
     for (new_triple, original_triple) in _squashed_graphs_triples(new_graph, original_graph):
-        self.assertEquals(new_triple, original_triple, "Ingested metadata does not match original")
+        self.assertEqual(new_triple, original_triple, "Ingested metadata does not match original")
 
 
 def prepare_resource(self, folder, upload_to=""):
     prepare_resource_util(folder, self.res, self.user, self.extracted_directory, self.test_bag_path, upload_to)
 
 
-class TestIngestMetadata(MockIRODSTestCaseMixin, TestCase):
+class TestIngestMetadata(MockS3TestCaseMixin, TestCase):
     def setUp(self):
         super(TestIngestMetadata, self).setUp()
 
@@ -259,14 +260,18 @@ class TestIngestMetadata(MockIRODSTestCaseMixin, TestCase):
                           self.res.get_logical_files(GeoRasterLogicalFile.type_name())[0].metadata.get_xml(),
                           "geographic_raster_folder/logan_meta.xml")
 
-    def test_reftimeseries_ingestion_at_root(self):
+    @patch("hs_file_types.models.reftimeseries.urlopen", return_value=None)
+    def test_reftimeseries_ingestion_at_root(self, mock_urlopen):
         prepare_resource(self, "reference_timeseries")
+        mock_urlopen.assert_called()
         compare_metadatas(self, self.res.short_id,
                           self.res.get_logical_files(RefTimeseriesLogicalFile.type_name())[0].metadata.get_xml(),
                           "reference_timeseries/msf_version.refts_meta.xml")
 
-    def test_reftimeseries_ingestion_at_folder(self):
+    @patch("hs_file_types.models.reftimeseries.urlopen", return_value=None)
+    def test_reftimeseries_ingestion_at_folder(self, mock_urlopen):
         prepare_resource(self, "reference_timeseries_folder", upload_to="reference_timeseries_folder")
+        mock_urlopen.assert_called()
         compare_metadatas(self, self.res.short_id,
                           self.res.get_logical_files(RefTimeseriesLogicalFile.type_name())[0].metadata.get_xml(),
                           "reference_timeseries_folder/msf_version.refts_meta.xml")

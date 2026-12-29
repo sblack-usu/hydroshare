@@ -6,7 +6,7 @@ var sourcePaths = {path: null, selected:[]};
 var pathLog = [];
 var pathLogIndex = 0;
 var isDragging = false;
-var isDownloadZipped = false;
+var onLicenseAgreed = null;
 var currentAggregations = [];
 var removeCitationIntent = false;
 
@@ -139,8 +139,8 @@ function getFileTemplateInstance(file) {
     else {
         var title = hint + file.name + "&#13;" + fileTypeStr + "Size: " +
             formatBytes(parseInt(file.size));
-    }
-    
+    } 
+
     return "<li data-pk='" + file.pk + "' data-url='" + file.url + "' data-ref-url='" +
         file.reference_url + "' data-logical-file-id='" + file.logical_file_id +
         "' class='fb-file draggable' title='" + title + "' is-single-file-aggregation='" +
@@ -148,7 +148,12 @@ function getFileTemplateInstance(file) {
         file.has_model_program_aggr_folder + "' data-has-model-instance-aggr-folder='" +
         file.has_model_instance_aggr_folder + "' data-aggregation-appkey='" + file.aggregation_appkey  + "'>" +
         iconTemplate +
-        "<span class='fb-file-name'>" + file.name + "</span>" +
+        "<span class='fb-file-name' style='display:none'>" + file.name + "</span>" +
+        "<span class='fb-file-name-display'>" + (
+            file.name.length > 15
+                ? file.name.slice(0, 8) + "..." + file.name.slice(file.name.lastIndexOf('.') - 5)
+                : file.name
+        ) + "</span>"  +
         "<span class='fb-file-type'>" + file.type + " File</span>" +
         "<span class='fb-logical-file-type' data-logical-file-type='" + file.logical_type + "' data-logical-file-id='" +
         file.logical_file_id +  "'>" + file.aggregation_name + "</span>" +
@@ -370,8 +375,10 @@ function updateSelectionMenuContext() {
             uiActionStates.setFileSetFileType.disabled = true;
             uiActionStates.setFileSetFileType.fileMenu.hidden = true;
 
-            uiActionStates.preview.disabled = true;
-            uiActionStates.preview.fileMenu.hidden = true;
+            if (!HSFilePreview.findRenderer(fileName)) {
+                uiActionStates.preview.disabled = true;
+                uiActionStates.preview.fileMenu.hidden = true;
+            }
 
             if (!fileName.toUpperCase().endsWith(".ZIP")) {
                 uiActionStates.unzip.disabled = true;
@@ -931,11 +938,10 @@ function bindFileBrowserItemEvents() {
                                     extensionApp = aggrApp;
                                 }
                             }
-                            else if ($(this).attr("data-agg-types")) {
-                                // tool has restricted aggregation types but the selected file is not an aggregation
-                                // tool is not applicable/viewable for the selected file
-                                extensionApp = false;
-                            }
+                            // else if ($(this).attr("data-agg-types")) {
+                            //     tool has restricted aggregation types but the selected file is not an aggregation
+                            //     in this case, we explicitly do nothing
+                            // }
                         }
                     }
                     if (!extensionApp) {
@@ -1518,16 +1524,9 @@ function onOpenFile() {
         $('#redirect-referenced-url-dialog').modal('show');
     }
     else {
-        // Check for download agreement
-        if ($("#hs-file-browser").attr("data-agreement") == "true") {
-            // Proceed to download through confirmation agreement
-            isDownloadZipped = false;
-            $("#license-agree-dialog-file").modal('show');
-        }
-        else {
-            // Direct download
+        withLicenseAgreement(function () {
             startDownload();
-        }
+        });
     }
 }
 
@@ -1543,6 +1542,17 @@ function isVirtualFolder(item) {
 function isSingleFileAggregation(item) {
     item = $(item);
     return item.find(".fb-logical-file-type").attr("data-logical-file-type") === "GenericLogicalFile";
+}
+
+// Runs the action right away, or once the user accepts the resource license agreement
+function withLicenseAgreement(action, confirmLabel) {
+    if ($("#hs-file-browser").attr("data-agreement") !== "true") {
+        action();
+        return;
+    }
+    onLicenseAgreed = action;
+    $("#download-file-btn").text(confirmLabel || "Download");
+    $("#license-agree-dialog-file").modal('show');
 }
 
 function previewData() {
@@ -1585,23 +1595,17 @@ function startDownload(zipFiles) {
             }
 
             if (zipFiles || isFolder) {
-                $.ajax({
-                    type: "GET",
-                    url: url,
-                    success: function (task) {
-                        notificationsApp.registerTask(task);
-                        notificationsApp.show();
-                    },
-                    error: function (xhr, errmsg, err) {
-                        display_error_message('Failed to zip files', xhr.responseText);
-                    }
+                requestDownloadTask(url).done(function (task) {
+                    notificationsApp.registerTask(task);
+                    notificationsApp.show();
+                }).fail(function (xhr) {
+                    showDownloadError('Failed to zip files', xhr);
                 });
             }
             else {
-                let frameID = "download-frame-" + i;
-                console.log(url);
-                $("body").append("<iframe class='temp-download-frame' id='"
-                    + frameID + "' style='display:none;' src='" + url + "'></iframe>");
+                startFileDownload(url).fail(function (xhr) {
+                    showDownloadError("Failed to download file", xhr);
+                });
             }
         }
     }
@@ -1649,7 +1653,7 @@ function onOpenFolder() {
     pathLogIndex = pathLog.length - 1;
 
     var calls = [];
-    calls.push(get_irods_folder_struct_ajax_submit(SHORT_ID, targetPath));
+    calls.push(get_folder_struct_ajax_submit(SHORT_ID, targetPath));
 
     $.when.apply($, calls).done(function () {
         updateSelectionMenuContext();
@@ -1710,7 +1714,7 @@ function refreshFileBrowser(name) {
         calls.push(get_aggregation_folder_struct(getCurrentPath().aggregation));
     }
     else {
-        calls.push(get_irods_folder_struct_ajax_submit(SHORT_ID, getCurrentPath()));
+        calls.push(get_folder_struct_ajax_submit(SHORT_ID, getCurrentPath()));
     }
 
     $.when.apply($, calls).done(function () {
@@ -1852,7 +1856,7 @@ function onUploadSuccess(file, response) {
 
 $(document).ready(function () {
     // Download All method
-    $("#btn-download-all, #download-bag-btn").click(function (event) {
+    $("#btn-download-all, #download-bag-btn, #btn-toolbar-download-all").click(function (event) {
         const btnDownloadAll = $("#btn-download-all");
         const icon = $('#btn-download-all > span:first-child');
         const initialClass = icon.attr("class");
@@ -1870,12 +1874,11 @@ $(document).ready(function () {
         btnDownloadAll.toggleClass("disabled", true);
         const bagUrl = event.currentTarget.dataset ? event.currentTarget.dataset.bagUrl : null;
 
-        $.ajax({
-            type: "GET",
-            url: bagUrl,
-        }).done(function (task) {
+        requestDownloadTask(bagUrl).done(function (task) {
             notificationsApp.registerTask(task);
             notificationsApp.show();
+        }).fail(function (xhr) {
+            showDownloadError("Failed to download resource", xhr);
         }).always((event) => {
             const btnDownloadAll = $("#btn-download-all");
             btnDownloadAll.toggleClass("disabled", false);
@@ -1924,7 +1927,7 @@ $(document).ready(function () {
         get_aggregation_folder_struct(currentPath.aggregation);
     }
     else {
-        get_irods_folder_struct_ajax_submit(SHORT_ID, currentPath);
+        get_folder_struct_ajax_submit(SHORT_ID, currentPath);
     }
 
     updateNavigationState();
@@ -1980,7 +1983,7 @@ $(document).ready(function () {
         sessionStorage.currentBrowsepath = JSON.stringify(path);
         pathLog.push(path);
         pathLogIndex = pathLog.length - 1;
-        get_irods_folder_struct_ajax_submit(SHORT_ID, path);
+        get_folder_struct_ajax_submit(SHORT_ID, path);
         $("#fileTypeMetaDataTab").html(file_metadata_alert);
     });
 
@@ -2187,7 +2190,7 @@ $(document).ready(function () {
         if (folderName) {
             var calls = [];
             newFolderPath = {path: getCurrentPath().path.concat(folderName)};
-            calls.push(create_irods_folder_ajax_submit(SHORT_ID, newFolderPath.path.join('/')));
+            calls.push(create_folder_ajax_submit(SHORT_ID, newFolderPath.path.join('/')));
 
             $.when.apply($, calls).done(function () {
                 refreshFileBrowser();
@@ -2275,7 +2278,7 @@ $(document).ready(function () {
         var calls = [];
         var res_id = $("#unzip_res_id").val();
         var zip_with_rel_path = $("#zip_with_rel_path").val();
-        calls.push(unzip_irods_file_ajax_submit(res_id, zip_with_rel_path, overwrite='true', unzip_to_folder='false'));
+        calls.push(unzip_file_ajax_submit(res_id, zip_with_rel_path, overwrite='true', unzip_to_folder='false'));
         // Disable the Cancel button until request has finished
         $(this).parent().find(".btn[data-dismiss='modal']").addClass("disabled");
         function afterDoneRequest() {
@@ -2357,7 +2360,7 @@ $(document).ready(function () {
             get_aggregation_folder_struct(getCurrentPath().aggregation);
         }
         else {
-            get_irods_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
+            get_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
         }
         sessionStorage.currentBrowsepath = JSON.stringify(getCurrentPath());
     });
@@ -2374,7 +2377,7 @@ $(document).ready(function () {
                 get_aggregation_folder_struct(getCurrentPath().aggregation);
             }
             else {
-                get_irods_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
+                get_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
             }
 
             sessionStorage.currentBrowsepath = JSON.stringify(getCurrentPath());
@@ -2393,7 +2396,7 @@ $(document).ready(function () {
                 get_aggregation_folder_struct(getCurrentPath().aggregation);
             }
             else {
-                get_irods_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
+                get_folder_struct_ajax_submit(SHORT_ID, getCurrentPath());
             }
             sessionStorage.currentBrowsepath = JSON.stringify(getCurrentPath());
         }
@@ -2542,34 +2545,42 @@ $(document).ready(function () {
 
     // Preview data
     $("[data-fb-action='preview']").click(function () {
-        previewData();
+        const selected = $("#fb-files-container li.ui-selected");
+        if (selected.hasClass("fb-folder")) {
+            previewData();
+            return;
+        }
+        const file = {
+            name: selected.children(".fb-file-name").text(),
+            url: selected.attr("data-url"),
+            size: parseInt(selected.children(".fb-file-size").attr("data-file-size"), 10),
+            download: function () {
+                startDownload();
+            }
+        };
+        withLicenseAgreement(function () {
+            HSFilePreview.open(file);
+        }, "Preview");
     });
 
     // Download method
     $("[data-fb-action='download']").click(function () {
-        if ($("#hs-file-browser").attr("data-agreement") === "true") {
-            isDownloadZipped = false;
-            $("#license-agree-dialog-file").modal('show');
-            return;
-        }
-
-        startDownload();
+        withLicenseAgreement(function () {
+            startDownload();
+        });
     });
 
     // Download zipped method
     $("[data-fb-action='downloadZipped']").click(function () {
-        if ($("#hs-file-browser").attr("data-agreement") === "true") {
-            isDownloadZipped = true;
-            $("#license-agree-dialog-file").modal('show');
-            return;
-        }
-
-        startDownload(true);
+        withLicenseAgreement(function () {
+            startDownload(true);
+        });
     });
 
     $("#download-file-btn").click(function() {
-        $("#license-agree-dialog-file").modal('hide');
-        startDownload(isDownloadZipped);
+        const action = onLicenseAgreed;
+        onLicenseAgreed = null;
+        $("#license-agree-dialog-file").one("hidden.bs.modal", action).modal('hide');
     });
 
     // Get file or folder URL
@@ -2676,7 +2687,7 @@ $(document).ready(function () {
             else {
                 const folderName = selected.children(".fb-file-name").text();
                 const path = getCurrentPath().path.concat(folderName);
-                await zip_irods_folder_ajax_submit(SHORT_ID, path.join('/'), fileName);
+                await zip_folder_ajax_submit(SHORT_ID, path.join('/'), fileName);
             }
             refreshFileBrowser();
         }
@@ -2688,7 +2699,7 @@ $(document).ready(function () {
         var calls = [];
         for (let i = 0; i < files.length; i++) {
             let fileName = $(files[i]).children(".fb-file-name").text();
-            calls.push(unzip_irods_file_ajax_submit(SHORT_ID, getCurrentPath().path.concat(fileName).join('/'), overwrite='false', unzip_to_folder='false'));
+            calls.push(unzip_file_ajax_submit(SHORT_ID, getCurrentPath().path.concat(fileName).join('/'), overwrite='false', unzip_to_folder='false'));
         }
 
         // Wait for the asynchronous calls to finish to get new folder structure
@@ -2705,7 +2716,7 @@ $(document).ready(function () {
         var calls = [];
         for (let i = 0; i < files.length; i++) {
             let fileName = $(files[i]).children(".fb-file-name").text();
-            calls.push(unzip_irods_file_ajax_submit(SHORT_ID, getCurrentPath().path.concat(fileName).join('/'), overwrite='false', unzip_to_folder='true'));
+            calls.push(unzip_file_ajax_submit(SHORT_ID, getCurrentPath().path.concat(fileName).join('/'), overwrite='false', unzip_to_folder='true'));
         }
 
         // If asynchronous calls for unzipping failed, refresh file browser; otherwise, if it succeeds which triggers

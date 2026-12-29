@@ -1,11 +1,9 @@
-# TEST_RUNNER='django_nose.NoseTestSuiteRunner'
 import os
 import sys
 
 from PIL import ImageFile
 
 TEST_RUNNER = "hs_core.tests.runner.CustomTestSuiteRunner"
-TEST_WITHOUT_MIGRATIONS_COMMAND = "django_nose.management.commands.test.Command"
 
 
 # import importlib
@@ -152,6 +150,13 @@ NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION = 60 * 60 * 4  # 4 hours
 # Should resource owners be notified of automated resource repair?
 NOTIFY_OWNERS_AFTER_RESOURCE_REPAIR = False
 
+# https://docs.celeryq.dev/en/v5.5.2/userguide/configuration.html#task-time-limit
+CELERY_TASK_TIME_LIMIT = max(
+    NIGHTLY_RESOURCE_REPAIR_DURATION,
+    NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION
+)
+
+
 # Whether a user's session cookie expires when the Web browser is closed.
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
@@ -184,6 +189,12 @@ RANGED_FILE_READER_DUMP_SIZE = 1024 * 1024 * 1024  # 1GB
 AUTHENTICATION_BACKENDS = [
     "theme.backends.CaseInsensitiveMezzanineBackend",
 ]
+
+# Whether crawling is allowed. When True, /robots.txt allows crawlers (except known bulk crawlers
+# from downloads and the API) and /llms.txt is served. When False, /robots.txt disallows everything
+# and /llms.txt returns 404. Set to True in local_settings for deployments that should be indexed
+# and used by agents (e.g. production).
+ALLOW_WEB_CRAWLING = False
 
 # Wether to enable OIDC auth via mozilla_django_oidc
 # Default false to enable local development
@@ -286,12 +297,32 @@ PROJECT_DIRNAME = PROJECT_ROOT.split(os.sep)[-1]
 # project specific.
 CACHE_MIDDLEWARE_KEY_PREFIX = PROJECT_DIRNAME
 
+# https://docs.djangoproject.com/en/4.2/topics/cache/#redis
 CACHES = {
     'default': {
-        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
-        'LOCATION': 'django_cache',
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": "redis://redis:6379/0",
     }
 }
+
+# Anonymous download budgets use Redis shared by all web instances.
+# Refill rates are expressed in requests/second and bytes/second, respectively.
+ANONYMOUS_DOWNLOAD_BUDGETS = {
+    "requests": {"capacity": 2700, "refill_rate": 2700 / 3600},
+    "bytes": {"capacity": 1_000_000_000_000, "refill_rate": 100_000_000_000 / 3600},
+}
+ANONYMOUS_DOWNLOAD_REDIS_URL = None  # None uses the default Redis cache location.
+ANONYMOUS_DOWNLOAD_BUDGET_KEY_PREFIX = "dl:anon"
+# Build charges estimate input size with archive overhead, capped in bytes.
+ANONYMOUS_DOWNLOAD_ZIP_OVERHEAD_FACTOR = 1.02
+ANONYMOUS_DOWNLOAD_BAG_OVERHEAD_FACTOR = 1.08
+ANONYMOUS_DOWNLOAD_MAX_ESTIMATED_SIZE = 500 * 1024 * 1024 * 1024  # Bytes (500 GiB).
+
+# reCAPTCHA Enterprise settings for download verification after budget exhaustion.
+# Separate from legacy RECAPTCHA_* settings used in signup form.
+RECAPTCHA_ENTERPRISE_MIN_SCORE = 0.5
+RECAPTCHA_ENTERPRISE_SITE_KEY = None  # Public site key for browser challenges.
+RECAPTCHA_ENTERPRISE_PROJECT_ID = None  # GCP project ID.
 
 # URL prefix for static files.
 # Example: "http://media.lawrence.com/static/"
@@ -407,8 +438,8 @@ INSTALLED_APPS = (
     "django.contrib.gis",
     "django.contrib.postgres",
     "django.contrib.messages",
-    "django_nose",
-    "django_irods",
+    "django_s3",
+    "django_celery_beat",
     "drf_yasg",
     "theme",
     "theme.blog_mods",
@@ -424,8 +455,9 @@ INSTALLED_APPS = (
     "crispy_forms",
     "crispy_bootstrap3",
     "mezzanine.accounts",
-    "haystack",
     "rest_framework",
+    'rest_framework.authtoken',
+    'knox',
     "robots",
     "sorl.thumbnail",
     "hs_core",
@@ -455,20 +487,18 @@ INSTALLED_APPS = (
     "health_check.contrib.celery",
     "health_check.contrib.celery_ping",
     "health_check.contrib.psutil",
-    "health_check.contrib.rabbitmq",
     "mozilla_django_oidc",
     'django_tus',
 )
 
-TUS_UPLOAD_DIR = '/tmp/tus_upload'
-TUS_DESTINATION_DIR = '/tmp/tus_completed'
-TUS_FILE_NAME_FORMAT = 'increment'  # Other options are: 'random-suffix', 'random', 'keep'
+TUS_FILE_NAME_FORMAT = 'keep'  # Other options are: 'random-suffix', 'random', 'increment'
 TUS_EXISTING_FILE = 'error'  # Other options are: 'overwrite',  'error', 'rename'
+TUS_TIMEOUT = 60 * 60 * 24 * 7  # seconds that tus keeps entries in the django cache
 
 # the url for the uppy companion server
 # https://uppy.io/docs/companion/
-COMPANION_URL = 'https://companion.hydroshare.org/'
-UPPY_UPLOAD_PATH = '/hsapi/tus/'
+COMPANION_URL = 'https://companion.hydroshare.org'
+UPPY_UPLOAD_PATH = '/django_s3/tus/'
 MAX_NUMBER_OF_FILES_IN_SINGLE_LOCAL_UPLOAD = 50
 PARALLEL_UPLOADS_LIMIT = 10
 
@@ -480,15 +510,54 @@ SWAGGER_SETTINGS = {
     "DEFAULT_GENERATOR_CLASS": "hs_rest_api2.serializers.NestedSchemaGenerator"
 }
 
+RESOURCE_S3_DEFAULT_ZONE = "hydroshare"
+S3_AUTH_EVENT_ENDPOINT = os.environ.get("HS_S3_AUTH_EVENT_ENDPOINT", "http://hs-s3-auth/s3/event/")
+S3_AUTH_EVENT_TIMEOUT = float(os.environ.get("HS_S3_AUTH_EVENT_TIMEOUT", "5"))
+S3_AUTH_EVENT_USERNAME = os.environ.get("HS_S3_AUTH_EVENT_USERNAME", "cuahsi")
+# Force boto/botocore presigned URLs to SigV4 so proxy-side signature
+# verification and authorization work consistently.
+AWS_S3_SIGNATURE_VERSION = "s3v4"
+# Optional per-zone keys (see django_s3/settings.py ZoneConfig):
+#   "copy_method": "copy_object" (default; single CopyObject, required for GCS) or "managed_copy" (boto3 client.copy(),
+#                  multipart UploadPartCopy above the threshold). Set "managed_copy" when adding an AWS-backed zone,
+#                  where CopyObject caps at 5GB. Safety net only: a "copy_object" copy rejected with AWS's size-cap
+#                  error is retried as a managed copy, at the cost of one failed request.
+#   "multipart_copy_threshold": bytes above which "managed_copy" switches to multipart (default 5GiB)
+RESOURCE_S3_ZONES_CONFIG = {
+    "hydroshare": {
+        "bucket_name": "resource",
+        "alias": "res",
+        "aws_s3_endpoint_url": "http://minio:9000",
+        "aws_access_key_id": "cuahsi",
+        "aws_secret_access_key": "devpassword",
+        "aws_s3_endpoint_url_public": "http://localhost:9000"
+    },
+    "published": {  # the publisher hydroshare user must be updated to use this zone, see PUBLISHER_USER_NAME
+        "bucket_name": "published",
+        "aws_s3_endpoint_url": "http://minio:9000",
+        "aws_access_key_id": "cuahsi",
+        "aws_secret_access_key": "devpassword",
+        "aws_s3_endpoint_url_public": "http://localhost:9000"
+    },
+    "ciroh": {
+        "bucket_name": "ciroh",
+        "aws_s3_endpoint_url": "http://minio:9000",
+        "aws_access_key_id": "cuahsi",
+        "aws_secret_access_key": "devpassword",
+        "aws_s3_endpoint_url_public": "http://localhost:9000"
+    }
+}
+
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
+# https://django-oauth-toolkit.readthedocs.io/en/3.0.1/settings.html#refresh-token-expire-seconds
+REFRESH_TOKEN_EXPIRE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 
 # These apps are excluded by hs_core.tests.runner.CustomTestSuiteRunner
 # All apps beginning with "django." or "mezzanine." are also excluded by default
 APPS_TO_NOT_RUN = (
     "rest_framework",
-    "django_nose",
     "grappelli_safe",
-    "django_irods",
+    "django_s3",
     "crispy_forms",
     "autocomplete_light",
     "widget_tweaks",
@@ -497,7 +566,7 @@ APPS_TO_NOT_RUN = (
     "corsheaders",
     "security",
     "django_comments",
-    "haystack" "test_without_migrations",
+    "test_without_migrations",
     "robots",
     "heartbeat",
     "filebrowser_safe"
@@ -550,9 +619,27 @@ TEMPLATES = [
 # VARY on cookie is not adequate for our use case
 # https://docs.djangoproject.com/en/4.2/topics/http/decorators/#django.views.decorators.vary.vary_on_cookie
 # alternatively, we could choose to implement cache at the view level -- this would likely be the best approach
+
+
+def robots_index_enabled(value):
+    if value is None:
+        return False
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
+ROBOTS_INDEX_HTML = robots_index_enabled(os.environ.get("ROBOTS_INDEX_HTML"))
+ROBOTS_USE_SITEMAP = ROBOTS_INDEX_HTML
+
+# API and admin paths excluded from robots noindex header
+# Can be overridden via ROBOTS_EXCLUDED_PATHS env var (comma-separated)
+ROBOTS_EXCLUDED_PATHS = tuple(
+    os.environ.get("ROBOTS_EXCLUDED_PATHS", "/hsapi/,/hsapi2/,/django_s3/").split(",")
+)
+
 MIDDLEWARE = (
     # "mezzanine.core.middleware.UpdateCacheMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.locale.LocaleMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -570,6 +657,7 @@ MIDDLEWARE = (
     # "mezzanine.core.middleware.FetchFromCacheMiddleware",
     "hs_core.robots.RobotFilter",
     "hs_tracking.middleware.Tracking",
+    "hs_core.middleware.RobotsIndexMiddleware",
     "hs_core.middleware.HSClientMiddleware",
 )
 
@@ -595,8 +683,35 @@ PACKAGE_NAME_GRAPPELLI = "grappelli_safe"
 #  CORS/OAUTH SETTINGS  #
 #########################
 
-# TODO: change this to the actual origins we wish to support
-CORS_ORIGIN_ALLOW_ALL = True
+# CORS settings - specify allowed origins for security in production
+#
+# Cross-origin setup
+# NOTE: If we setup nginx reverse proxy in production, can we remove CORS and CSRF trusted origins?
+#
+CORS_ALLOWED_ORIGINS = [
+    # Vue frontend domains that make requests to Django
+    # "https://hydroshare.org",         # Vue app main domain
+    # "https://www.hydroshare.org",     # Vue app WWW variant
+    #
+    # NOTE: Django backend sub domain (e.g., api.hydroshare.org) is NOT included here
+]
+
+# CSRF trusted origins - should match CORS origins for cross-origin setup
+# NOTE: Only include origins that will submit browser requests to Django backend
+CSRF_TRUSTED_ORIGINS = [
+    # Vue frontend domains that need CSRF tokens
+    # "https://hydroshare.org",         # Vue app main domain
+    # "https://www.hydroshare.org",     # Vue app WWW variant
+]
+
+# Allow credentials (cookies, authorization headers) to be included in CORS requests
+CORS_ALLOW_CREDENTIALS = True
+
+# List of allowed hosts for redirects after login
+ALLOWED_REDIRECT_HOSTS = [
+    # "hydroshare.org",   # Vue app main domain
+    # "www.hydroshare.org",   # Vue app WWW variant
+]
 
 #########################
 # OPTIONAL APPLICATIONS #
@@ -659,29 +774,12 @@ REST_FRAMEWORK = {
     "DEFAULT_VERSIONING_CLASS": "rest_framework.versioning.NamespaceVersioning",
 }
 
-SOLR_HOST = os.environ.get("SOLR_PORT_8983_TCP_ADDR", "localhost")
-SOLR_PORT = "8983"
-HAYSTACK_CONNECTIONS = {
-    "default": {
-        "ENGINE": "haystack.backends.solr_backend.SolrEngine",
-        "URL": "http://{SOLR_HOST}:{SOLR_PORT}/solr/collection1".format(**globals()),
-        "ADMIN_URL": "http://{SOLR_HOST}:{SOLR_PORT}/solr/admin/cores".format(
-            **globals()
-        ),
-        # ...or for multicore...
-        # 'URL': 'http://127.0.0.1:8983/solr/mysite',
-    },
-}
-HAYSTACK_SIGNAL_PROCESSOR = (
-    "hs_core.hydro_realtime_signal_processor.HydroRealtimeSignalProcessor"
-)
-
 
 # customized value for password reset token, email verification and group invitation link token
 # to expire in 7 days
 PASSWORD_RESET_TIMEOUT = 60 * 60 * 24 * 7
 
-# customized temporary file path for large files retrieved from iRODS user zone for metadata
+# customized temporary file path for large files retrieved from S3 user zone for metadata
 # extraction
 TEMP_FILE_DIR = "/tmp"
 
@@ -724,7 +822,7 @@ else:
         },
         "handlers": {
             "djangolog": {
-                "level": "DEBUG",
+                "level": "INFO",
                 "class": "logging.handlers.RotatingFileHandler",
                 "filename": "/hydroshare/log/django.log",
                 "formatter": "verbose",
@@ -732,7 +830,7 @@ else:
                 "backupCount": 10,
             },
             "hydrosharelog": {
-                "level": "DEBUG",
+                "level": "INFO",
                 "class": "logging.handlers.RotatingFileHandler",
                 "filename": "/hydroshare/log/hydroshare.log",
                 "formatter": "verbose",
@@ -740,7 +838,7 @@ else:
                 "backupCount": 10,
             },
             "celerylog": {
-                "level": "DEBUG",
+                "level": "INFO",
                 "class": "logging.handlers.RotatingFileHandler",
                 "filename": "/hydroshare/log/celery.log",
                 "formatter": "verbose",
@@ -752,7 +850,7 @@ else:
             "django": {
                 "handlers": ["djangolog"],
                 "propagate": False,
-                "level": "DEBUG",
+                "level": "INFO",
             },
             # https://docs.djangoproject.com/en/1.11/topics/logging/#django-template
             "django.template": {
@@ -771,7 +869,7 @@ else:
                 "propagate": False,
             },
             # Catch-all logger for HydroShare apps
-            "": {"handlers": ["hydrosharelog"], "propagate": False, "level": "DEBUG"},
+            "": {"handlers": ["hydrosharelog"], "propagate": False, "level": "WARNING"},
         },
     }
 
@@ -786,6 +884,9 @@ TRACKING_PROFILE_FIELDS = [
     "country",
 ]
 TRACKING_USER_FIELDS = ["username", "email", "first_name", "last_name"]
+# When True, visits and downloads from requests classified as non-human (bots, or no
+# User-Agent) are not recorded. Defaults to False so all activity is recorded.
+TRACKING_FILTER_NON_HUMAN = os.environ.get("TRACKING_FILTER_NON_HUMAN", "false").lower() in ("1", "true", "yes")
 
 
 # Content Security Policy
@@ -884,6 +985,15 @@ SECURE_HSTS_SECONDS = 31536000
 SESSION_COOKIE_SECURE = USE_SECURITY
 CSRF_COOKIE_SECURE = USE_SECURITY
 
+# When set, cookies are scoped to this domain and all subdomains, allowing
+# services at e.g. s3.beta.hydroshare.org to receive the same session/CSRF
+# cookies that Django issues at beta.hydroshare.org.
+# Leave unset (None) for local development so cookies remain host-only.
+_cookie_domain = os.environ.get("COOKIE_DOMAIN")  # e.g. "beta.hydroshare.org"
+if _cookie_domain:
+    SESSION_COOKIE_DOMAIN = _cookie_domain
+    CSRF_COOKIE_DOMAIN = _cookie_domain
+
 
 # Categorization in discovery of content types
 # according to file extension of otherwise unaggregated files.
@@ -905,7 +1015,7 @@ HSWS_GEOSERVER_URL = "https://geoserver.hydroshare.org/geoserver"
 
 # celery task names to be recorded in task notification model
 TASK_NAME_LIST = [
-    "hs_core.tasks.create_bag_by_irods",
+    "hs_core.tasks.create_bag_by_s3",
     "hs_core.tasks.create_temp_zip",
     "hs_core.tasks.unzip_task",
     "hs_core.tasks.copy_resource_task",
@@ -913,6 +1023,42 @@ TASK_NAME_LIST = [
     "hs_core.tasks.delete_resource_task",
     "hs_core.tasks.move_aggregation_task",
 ]
+
+MODEL_PROGRAM_META_SCHEMA_TEMPLATE_PATH = (
+    "/hydroshare/hs_file_types/model_meta_schema_templates"
+)
+
+BULK_UPDATE_CREATE_BATCH_SIZE = 1000
+
+ACCESS_CONTROL_CHANGE_ENDPOINT = None
+PUBLISHER_USER_NAME = "published"
+DEFAULT_QUOTA_VALUE = 20
+
+# Lifetime in seconds of presigned S3 URLs minted for immediate redirects from download()
+DOWNLOAD_PRESIGNED_URL_EXPIRY_SECONDS = 30
+# Lifetime in seconds of presigned S3 URLs returned as payloads of zip/bag background tasks
+TASK_PRESIGNED_URL_EXPIRY_SECONDS = 600
+DEFAULT_QUOTA_UNIT = "GB"
+
+BROKER_URL = 'redis://redis:6379/0'
+ATLAS_CONNECTION_URL = "mongodb://user:pass@mongodb:27017/"
+ATLAS_DB_NAME = "hydroshare"
+SEARCH_RELEVANCE_SCORE_THRESHOLD = 0.3
+SEARCH_BOOST_NAME = 5
+SEARCH_BOOST_PHRASE_NAME = 15
+SEARCH_BOOST_DESCRIPTION = 3
+SEARCH_BOOST_PHRASE_DESCRIPTION = 9
+SEARCH_BOOST_KEYWORDS = 3
+SEARCH_BOOST_PHRASE_KEYWORDS = 9
+SEARCH_BOOST_CREATOR_NAME = 5
+SEARCH_BOOST_FIRST_CREATOR_NAME = 5
+SEARCH_BOOST_CONTRIBUTOR_NAME = 5
+SEARCH_BOOST_CREATOR_NAME_FILTER = 5
+SEARCH_BOOST_FIRST_CREATOR_NAME_FILTER = 5
+SEARCH_BOOST_CONTRIBUTOR_NAME_FILTER = 4
+SEARCH_BOOST_KEYWORD_FILTER = 3
+SEARCH_BOOST_FUNDING_FUNDER_NAME_FILTER = 3
+SEARCH_BOOST_DATE_PUBLISHED = 10
 
 ####################################
 # DO NOT PLACE SETTINGS BELOW HERE #
@@ -971,21 +1117,6 @@ else:
 # import codecs
 # sys.stdout = codecs.getwriter('utf8')(sys.stdout)
 # sys.stderr = codecs.getwriter('utf8')(sys.stderr)
-
-MODEL_PROGRAM_META_SCHEMA_TEMPLATE_PATH = (
-    "/hydroshare/hs_file_types/model_meta_schema_templates"
-)
-
-BULK_UPDATE_CREATE_BATCH_SIZE = 1000
-
-
-AWS_S3_ACCESS_KEY_ID = 'minioadmin'
-AWS_S3_SECRET_ACCESS_KEY = 'minioadmin'
-AWS_S3_ENDPOINT_URL = 'http://minio:9000'
-# Only enable this if you are using minio in local development
-# AWS_S3_USE_LOCAL = True
-
-ACCESS_CONTROL_CHANGE_ENDPOINT = None
 
 if ENABLE_OIDC_AUTHENTICATION:
     # The order of the authentication classes is important. The OIDC authentication class

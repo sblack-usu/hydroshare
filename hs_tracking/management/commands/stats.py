@@ -2,17 +2,23 @@ import csv
 import datetime
 import sys
 import logging
+import pytz
+import warnings
+from collections import defaultdict
 from calendar import monthrange
 
 from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
 from django.db.models import Q
 from django.utils import timezone
-import zoneinfo
-from hs_core.models import BaseResource, Date
+from hs_core.models import BaseResource, CoreMetaData, Date, Description, Subject
+from hs_core.hydroshare import current_site_url
 from theme.models import UserProfile
 
 from ... import models as hs_tracking
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 # Add logger for stderr messages.
 err = logging.getLogger('stats-command')
@@ -26,6 +32,8 @@ formatter = logging.Formatter("%(asctime)s - "
 handler.setFormatter(formatter)
 err.addHandler(handler)
 
+SITE_URL = current_site_url()
+
 
 def month_year_iter(start, end):
     ym_start = 12 * start.year + start.month - 1
@@ -34,7 +42,7 @@ def month_year_iter(start, end):
         y, m = divmod(ym, 12)
         m += 1
         d = monthrange(y, m)[1]
-        yield timezone.datetime(y, m, d, tzinfo=zoneinfo.ZoneInfo("UTC"))
+        yield timezone.datetime(y, m, d, tzinfo=pytz.UTC)
 
 
 class Command(BaseCommand):
@@ -67,6 +75,12 @@ class Command(BaseCommand):
             help="current resource list with sizes",
         )
         parser.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            help="maximum number of resources to include with --resources-details",
+        )
+        parser.add_argument(
             "--monthly-users-by-type",
             dest="monthly_users_by_type",
             action="store_true",
@@ -77,6 +91,39 @@ class Command(BaseCommand):
             dest="yesterdays_variables",
             action="store_true",
             help="dump tracking variables collected today",
+        )
+        parser.add_argument(
+            "--publications-between-dates",
+            dest="publications_between_dates",
+            action="store_true",
+            help="show publication stats between two dates: --start-date YYYY-MM-DD --end-date YYYY-MM-DD",
+        )
+        parser.add_argument(
+            "--start-date",
+            dest="start_date",
+            help="start date for publication stats, format: YYYY-MM-DD",
+            default=timezone.datetime(2016, 1, 1, tzinfo=pytz.UTC).date().strftime('%Y-%m-%d'),
+        )
+        parser.add_argument(
+            "--end-date",
+            dest="end_date",
+            help="end date for publication stats, format: YYYY-MM-DD",
+            default=timezone.datetime.now().replace(hour=0,
+                                                    minute=0,
+                                                    second=0,
+                                                    microsecond=0).strftime('%Y-%m-%d'),
+        )
+        parser.add_argument(
+            "--publications-by-year",
+            dest="publications_by_year",
+            action="store_true",
+            help="show publications by year since 2016",
+        )
+        parser.add_argument(
+            "--verbose",
+            dest="verbose",
+            action="store_true",
+            help="print verbose output",
         )
         parser.add_argument('lookback-days', nargs='?', default=1)
 
@@ -140,11 +187,23 @@ class Command(BaseCommand):
             ]
             w.writerow([str(v) for v in values])
 
-    def resources_details(self):
+    def resources_details(self, limit=None):
         w = csv.writer(sys.stdout)
+        metadata_content_type = ContentType.objects.get_for_model(CoreMetaData)
+        abstracts = dict(
+            Description.objects.filter(content_type=metadata_content_type)
+            .values_list('object_id', 'abstract')
+        )
+        keywords = defaultdict(list)
+        for metadata_id, keyword in Subject.objects.filter(
+            content_type=metadata_content_type
+        ).order_by('object_id', 'id').values_list('object_id', 'value'):
+            keywords[metadata_id].append(keyword)
         fields = [
             'creation date',
             'title',
+            'abstract',
+            'keywords',
             'resource type',
             'size',
             'publication status',
@@ -154,11 +213,16 @@ class Command(BaseCommand):
             'publication date',
             'bag last downloaded date',
             'resource updated date',
-            'last updated by user id'
+            'last updated by user id',
+            'resource page view_count (displayed)',
+            'resource download_count (displayed)',
         ]
         w.writerow(fields)
         failed_resource_ids = []
-        for r in BaseResource.objects.all():
+        resources = BaseResource.objects.all()
+        if limit is not None:
+            resources = resources[:limit]
+        for r in resources:
             try:
                 pub_date = r.metadata.dates.get(type='published')\
                     .start_date.strftime("%m/%d/%Y %H:%M:%S.%f")
@@ -180,6 +244,8 @@ class Command(BaseCommand):
                     r.metadata.dates.get(type="created").
                     start_date.strftime("%m/%d/%Y %H:%M:%S.%f"),
                     r.metadata.title.value,
+                    abstracts.get(r.object_id) or '',
+                    ';'.join(keywords.get(r.object_id, [])),
                     r.resource_type,
                     r.size,
                     r.raccess.sharing_status,
@@ -189,7 +255,9 @@ class Command(BaseCommand):
                     pub_date,
                     last_downloaded,
                     updated_date,
-                    last_changed_by
+                    last_changed_by,
+                    r.view_count,
+                    r.download_count,
                 ]
                 w.writerow([str(v) for v in values])
 
@@ -231,6 +299,90 @@ class Command(BaseCommand):
                       vals]
             print('|'.join(values))
 
+    def publications_between_dates(self, start_date, end_date, options):
+        '''
+        Print publication stats between start and end dates
+        '''
+
+        def print_resource_info_from_dates(dates):
+            for d in dates:
+                print("-" * 80)
+                try:
+                    print(f"Date: {d}")
+                    print(f"Associated Title: {d.content_object.title}")
+                    rid = d.metadata.resource.short_id
+                    print(f"Associated Resource: {SITE_URL}/resource/{rid}")
+                except Exception as e:
+                    print("Error inspecting date: ", e)
+                    pass
+            print("*" * 80)
+
+        # the range query will not include the end date
+        # https://docs.djangoproject.com/en/4.2/ref/models/querysets/#range
+        # so we need to add a day to the end date
+        end_date = timezone.datetime.strptime(end_date, '%Y-%m-%d') + datetime.timedelta(days=1)
+
+        published_dates = Date.objects.filter(type='published', start_date__range=[start_date, end_date])
+        # filter out dates that are not associated with a resource
+        dates_with_errors = []
+        for d in published_dates:
+            try:
+                d.metadata.resource.raccess
+            except AttributeError:
+                dates_with_errors.append(d)
+                continue
+        published_dates = published_dates.exclude(
+            Q(id__in=[d.id for d in dates_with_errors])
+        )
+        print(
+            f"resources that became published within date range, excluding resources that were later deleted: "
+            f"{published_dates.count()}"
+        )
+
+        if options.get("verbose"):
+            public_count = 0
+            private_count = 0
+            bad_count = 0
+            dates = Date.objects.filter(type='created', start_date__range=[start_date, end_date])
+            bad_dates = []
+            for d in dates.all():
+                try:
+                    d.metadata.resource.raccess
+                except Exception:
+                    bad_count = bad_count + 1
+                    bad_dates.append(d)
+                    continue
+                if d.metadata.resource.raccess.public is True:
+                    public_count = public_count + 1
+                else:
+                    private_count = private_count + 1
+            print(f"resources that were created within date range: {dates.count()}")
+            print(f"resources that were created in the date range that are currently private: {private_count}")
+            print(f"resources that were created in the date range that are currently public:{public_count}")
+            print(f"resources that can't be checked because they have no metadata: {bad_count}")
+            print("*" * 80)
+            print("Published Date Information")
+            print_resource_info_from_dates(published_dates)
+            print("*" * 80)
+            print("Information for 'Bad Dates' discovered")
+            print_resource_info_from_dates(bad_dates)
+
+    def publications_by_year(self, options):
+        '''
+        Print publication stats by year since 2016
+        '''
+        START_YEAR = 2016
+        for y in range(START_YEAR, timezone.now().year + 1):
+            if y == timezone.now().year:
+                print("Year to date:")
+                end_date = timezone.now().strftime('%Y-%m-%d')
+            else:
+                print(f"Year {y}:")
+                end_date = f"{y}-12-31"
+            self.publications_between_dates(start_date=f"{y}-01-01", end_date=end_date, options=options)
+            print("#" * 80)
+            print()
+
     def dict_spc_to_pipe(self, s):
 
         # exit early if pipes already exist
@@ -253,13 +405,20 @@ class Command(BaseCommand):
         return formatted_str
 
     def handle(self, *args, **options):
-        START_YEAR = 2016
-        start_date = timezone.datetime(START_YEAR, 1, 1).date()
-        end_date = timezone.datetime.now().replace(hour=0,
-                                                   minute=0,
-                                                   second=0,
-                                                   microsecond=0)
-
+        # check for start_date and end_date as args
+        # cant have start/end in addition to lookback
+        if 'lookback-days' in options:
+            if 'start_date' in options or 'end_date' in options:
+                print("Lookback days option will be ignored")
+        start_date = options.get("start_date", timezone.datetime(2016, 1, 1, tzinfo=pytz.UTC).strftime('%Y-%m-%d'))
+        end_date = options.get("end_date", timezone.datetime.now().replace(hour=0,
+                                                                           minute=0,
+                                                                           second=0,
+                                                                           microsecond=0).strftime('%Y-%m-%d'))
+        if options["publications_between_dates"]:
+            self.publications_between_dates(start_date, end_date, options=options)
+        if options["publications_by_year"]:
+            self.publications_by_year(options=options)
         if options["monthly_users_counts"]:
             for month_end in month_year_iter(start_date, end_date):
                 self.monthly_users_counts(start_date, month_end)
@@ -273,6 +432,6 @@ class Command(BaseCommand):
                 month_start = month_end.replace(day=1)
                 self.monthly_users_by_type(month_start, month_end)
         if options["resources_details"]:
-            self.resources_details()
+            self.resources_details(limit=options["limit"])
         if options["yesterdays_variables"]:
             self.yesterdays_variables(lookback=int(options['lookback-days']))

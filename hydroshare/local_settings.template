@@ -25,9 +25,6 @@ COMMENTS_ACCOUNT_REQUIRED = True
 RATINGS_ACCOUNT_REQUIRED = True
 COMMENTS_USE_RATINGS = True
 
-RABBITMQ_HOST = os.environ.get('RABBITMQ_PORT_5672_TCP_ADDR', 'localhost')
-RABBITMQ_PORT = '5672'
-
 POSTGIS_HOST = os.environ.get('POSTGIS_PORT_5432_TCP_ADDR', 'localhost')
 POSTGIS_PORT = os.environ.get('POSTGIS_PORT', 5432)
 POSTGIS_DB = os.environ.get('POSTGIS_DB', 'postgres')
@@ -52,8 +49,7 @@ IPYTHON_HOST = '127.0.0.1'
 # Celery settings
 # customizations: we need a special queue for broadcast signals to all docker daemons.
 # we also need a special queue for direct messages to all docker daemons.
-BROKER_URL = 'amqp://guest:guest@{RABBITMQ_HOST}:{RABBITMQ_PORT}//'.format(RABBITMQ_HOST=RABBITMQ_HOST,
-                                                                           RABBITMQ_PORT=RABBITMQ_PORT)
+BROKER_URL = 'redis://redis:6379/0'
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -82,6 +78,31 @@ SITE_TITLE = "CUAHSI HydroShare"
 
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
+#########################
+#  CORS SETTINGS  #
+#########################
+
+# Override CORS settings for local development
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:8080",   # Vue development server
+    "http://127.0.0.1:8080",   # Vue development server
+]
+
+# This is to allow the new landing page Vue app to use CSRF tokens to access hydroshare APIs
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:8080",   # Vue development server
+    "http://127.0.0.1:8080",   # Vue development server
+]
+
+CORS_ALLOW_CREDENTIALS = True
+CSRF_COOKIE_HTTPONLY = False  # Must be False so JS (Vue app) can read it
+
+# List of allowed hosts for redirects after login
+ALLOWED_REDIRECT_HOSTS = [
+    "localhost:8080",  # Vue development server
+    "127.0.0.1:8080",  # Vue development server
+]
+
 #############
 # DATABASES #
 #############
@@ -109,36 +130,11 @@ DATABASES = {
 }
 POSTGIS_VERSION = (2, 1, 1)
 
-# Native Docker iRODS developer local
-USE_IRODS = True
-IRODS_ROOT = '/tmp'
-IRODS_ICOMMANDS_PATH = '/usr/bin'
-IRODS_HOST = 'data.local.org'
-IRODS_PORT = '1247'
-IRODS_DEFAULT_RESOURCE = 'hydroshareReplResc'
-IRODS_HOME_COLLECTION = '/hydroshareZone/home/wwwHydroProxy'
-IRODS_CWD = '/hydroshareZone/home/wwwHydroProxy'
-IRODS_ZONE = 'hydroshareZone'
-IRODS_USERNAME = 'wwwHydroProxy'
-IRODS_AUTH = 'wwwHydroProxy'
-IRODS_GLOBAL_SESSION = True
-
-# Remote user zone iRODS configuration
-REMOTE_USE_IRODS = True
-
-# iRODS customized bagit rule path
-IRODS_BAGIT_RULE = 'hydroshare/irods/ruleGenerateBagIt_HS.r'
-IRODS_BAGIT_PATH = 'bags'
-IRODS_BAGIT_POSTFIX = 'zip'
-
-IRODS_SERVICE_ACCOUNT_USERNAME = ''
+# customized bagit rule path
+HS_BAGIT_PATH = 'bags'
+HS_BAGIT_POSTFIX = 'zip'
 
 HS_BAGIT_README_FILE_WITH_PATH = 'docs/bagit/readme.txt'
-
-# crossref login credential for resource publication
-USE_CROSSREF_TEST = True
-CROSSREF_LOGIN_ID = ''
-CROSSREF_LOGIN_PWD = ''
 
 # Since Hyrax server on-demand update is only needed when private netCDF resources on www
 # are made public, in local development environments or VM deployments other than the www
@@ -167,10 +163,6 @@ HYDROSHARE_SHARED_TEMP = '/shared_tmp'
 MAILCHIMP_ACTIVE_SUBSCRIBERS = "e210a70864"
 MAILCHIMP_SUBSCRIBERS = "f0c27254e3"
 
-# IRODS_USER_URI = "/irods-user"
-IRODS_DATA_URI = "/irods-data"
-LOCAL_CACHE_URI = "/local-cache"
-
 # Needed for deployments to non-dev environments
 RECAPTCHA_SITE_KEY = "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI"
 RECAPTCHA_SECRET_KEY = "6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe"
@@ -194,7 +186,7 @@ using a OneToOneField.
 # SILENCED_SYSTEM_CHECKS = ["mezzanine.core.W03", "fields.W342"]
 
 COMPANION_URL = 'https://localhost/companion'
-UPPY_UPLOAD_PATH = '/hsapi/tus/'
+UPPY_UPLOAD_PATH = '/django_s3/tus/'
 
 # Intentionally added to repo for testing purposes
 GOOGLE_PICKER_CLIENT_ID = '737951655407-p3d2b2bl2ln90g5plfj09e98bprk42da.apps.googleusercontent.com'
@@ -231,5 +223,10 @@ DEFAULT_AUTHENTICATION_CLASSES = (
 # OIDC_OP_LOGOUT_URL_METHOD = 'hs_core.authentication.provider_logout'
 # OIDC_STORE_ID_TOKEN = True
 
-# Only enable this if you are using minio in local development
-AWS_S3_USE_LOCAL = True
+# Todo: Change for production deployment
+USE_DATACITE_TEST=os.environ.get("USE_DATACITE_TEST", True)
+DATACITE_PREFIX = os.environ.get("DATACITE_PREFIX", "10.83165")
+TEST_DATACITE_API_URL = os.environ.get("TEST_DATACITE_API_URL", "https://api.test.datacite.org/dois")
+DATACITE_API_URL = os.environ.get("DATACITE_API_URL", "https://api.datacite.org/dois")
+DATACITE_USERNAME = os.environ.get("DATACITE_USERNAME")
+DATACITE_PASSWORD = os.environ.get("DATACITE_PASSWORD")

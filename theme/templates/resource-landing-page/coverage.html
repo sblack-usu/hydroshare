@@ -1,6 +1,6 @@
 {% if not resource_edit_mode %}
     {# resource view mode #}
-    <div class="col-xs-12 content-block">
+    <div class="col-sm-12 content-block">
         <h3>Coverage</h3>
         <div class="row">
             <div class="col-xs-12 col-sm-4">
@@ -348,7 +348,7 @@
 
                                         <div class="controls">
                                             <input class="form-control input-sm dateinput" id="id_start" name="start"
-                                                   type="text" data-date="{{ temporal_coverage.start }}">
+                                                   type="text" data-date="{{ temporal_coverage.start_date }}">
                                         </div>
                                     </div>
                                 </div>
@@ -361,7 +361,7 @@
 
                                         <div class="controls">
                                             <input class="form-control input-sm dateinput" id="id_end" name="end"
-                                                   type="text" data-date="{{ temporal_coverage.end }}">
+                                                   type="text" data-date="{{ temporal_coverage.end_date }}">
                                         </div>
                                     </div>
                                 </div>

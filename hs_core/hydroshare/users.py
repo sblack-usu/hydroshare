@@ -69,6 +69,8 @@ def create_account(
         raise ValidationError("User with provided email already exists.")
     except User.DoesNotExist:
         pass
+    if username in ['zips', 'tmp', 'bags']:
+        raise ValidationError(f"{username} is not allowed as a username.")
     groups = groups if groups else []
     groups = (
         Group.objects.in_bulk(*groups)
@@ -108,6 +110,10 @@ def create_account(
     user_labels = UserLabels(user=u)
     user_labels.save()
     user_profile = get_profile(u)
+
+    # ensure user has a bucket name
+    user_profile._assign_bucket_name()
+    user_profile.save()
 
     if organization:
         user_profile.organization = organization

@@ -1,5 +1,5 @@
-
 from json import dumps
+from datetime import datetime
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -11,9 +11,8 @@ from mezzanine import template
 from hs_access_control.models.privilege import (PrivilegeCodes,
                                                 UserResourcePrivilege)
 from hs_core.authentication import build_oidc_url
-from hs_core.enums import CrossRefSubmissionStatus
-from hs_core.hydroshare.utils import get_resource_by_shortkey
-from hs_core.search_indexes import normalize_name
+from hs_core.enums import DataciteSubmissionStatus
+from hs_core.hydroshare.utils import get_resource_by_shortkey, normalize_name
 
 register = template.Library()
 
@@ -66,6 +65,18 @@ def get_user_privilege(resource, user):
 
 
 @register.filter
+def privilege_code_to_name(privilege_code):
+    if privilege_code == PrivilegeCodes.OWNER:
+        return 'Owned'
+    elif privilege_code == PrivilegeCodes.CHANGE:
+        return 'Editable'
+    elif privilege_code == PrivilegeCodes.VIEW:
+        return 'Viewable'
+    else:
+        return 'Discovered'
+
+
+@register.filter
 def app_on_open_with_list(content, arg):
     """
     Check whether a webapp resource is on current user's open-with list
@@ -95,13 +106,22 @@ def is_url(content):
 @register.filter
 def published_date(res_obj):
     if res_obj.raccess.published:
-        return res_obj.metadata.dates.all().filter(type='published').first().start_date
+        if not res_obj.cached_metadata.get('published_date', None):
+            published_date = res_obj.cached_metadata['published_date']
+            return to_date(published_date)
+        else:
+            return res_obj.metadata.dates.all().filter(type='published').first().start_date
     else:
         return ''
 
 
 @register.filter
 def resource_type(content):
+    if isinstance(content, dict) and 'resource_type' in content:
+        if content['resource_type'] in RES_TYPE_TO_DISPLAY_TYPE_MAPPINGS:
+            return RES_TYPE_TO_DISPLAY_TYPE_MAPPINGS[content['resource_type']]
+        else:
+            return content['resource_type']
     content_model = content.get_content_model()
     if content_model.resource_type in RES_TYPE_TO_DISPLAY_TYPE_MAPPINGS:
         return RES_TYPE_TO_DISPLAY_TYPE_MAPPINGS[content_model.resource_type]
@@ -114,10 +134,30 @@ def resource_first_author(content):
         return ''
 
     first_creator = None
-    for creator in content.metadata.creators.all():
-        if creator.order == 1:
-            first_creator = creator
-            break
+
+    # Handle list of dictionaries (creator data)
+    if isinstance(content, list):
+        for creator_dict in content:
+            if creator_dict.get('order') == 1:
+                # Create a simple object-like structure from the dictionary
+                class CreatorFromDict:
+                    def __init__(self, data):
+                        self.name = data.get('name', '')
+                        self.organization = data.get('organization', '')
+                        self.relative_uri = data.get('relative_uri', '')
+                        self.is_active_user = data.get('is_active_user', False)
+
+                first_creator = CreatorFromDict(creator_dict)
+                break
+    else:
+        # Handle BaseResource object
+        for creator in content.metadata.creators.all():
+            if creator.order == 1:
+                first_creator = creator
+                break
+
+    if not first_creator:
+        return ''
 
     if first_creator.name:
         if first_creator.relative_uri and first_creator.is_active_user:
@@ -250,9 +290,9 @@ def to_int(value):
 
 
 @register.filter
-def relative_irods_path(fed_irods_file_name):
-    idx = fed_irods_file_name.find('/data/contents/')
-    return fed_irods_file_name[idx + 1:]
+def relative_s3_path(s3_file_name):
+    idx = s3_file_name.find('/data/contents/')
+    return s3_file_name[idx + 1:]
 
 
 @register.filter
@@ -315,53 +355,18 @@ def display_name_to_class(value):
 
 
 @register.filter
-def creator_json_ld_element(crs):
-    """ return json ld element for creators for schema.org script embedded on resource landing page"""
-    crs_array = []
-    for cr in crs:
-        cr_dict = {}
-        urls = []
-        if cr.email:
-            cr_dict["email"] = cr.email
-        if cr.address:
-            cr_dict["address"] = {
-                "@type": "PostalAddress",
-                "streetAddress": cr.address
-            }
-        if cr.name:
-            cr_dict["@type"] = "Person"
-            cr_dict["name"] = name_without_commas(cr.name)
-            if cr.organization:
-                affl_dict = {
-                    "@type": "Organization",
-                    "name": cr.organization
-                }
-                cr_dict["affiliation"] = affl_dict
-        else:
-            cr_dict["@type"] = "Organization"
-            cr_dict["name"] = cr.organization
-
-        if cr.relative_uri:
-            if cr.name:
-                # append www.hydroshare.org since schema.org script is only embedded in production
-                urls.append("https://www.hydroshare.org" + cr.relative_uri)
-            else:
-                # organization
-                urls.append(cr.relative_uri)
-        if cr.homepage:
-            urls.append(cr.homepage)
-        if cr.identifiers:
-            for k in cr.identifiers:
-                urls.append(cr.identifiers[k])
-        if len(urls) == 1:
-            cr_dict['url'] = urls[0]
-        elif len(urls) > 1:
-            cr_dict['url'] = urls
-        crs_array.append(cr_dict)
-    # reformat json dumped str a bit to fix the indentation issue with the last bracket
-    default_dump = dumps({"@list": crs_array}, sort_keys=True, indent=6)
-    format_dump = '{}    {}'.format(default_dump[:-1], default_dump[-1])
-    return format_dump
+def json_dumps(value, indent=None):
+    """Dump ``value`` as JSON, safe to embed directly (e.g. via |safe) inside an HTML
+    <script> tag. json.dumps does not escape '<', '>', '&', so without this a value
+    containing '</script>' could break out of the tag; escape them the same way
+    Django's json_script template tag does.
+    """
+    return (
+        dumps(value, indent=indent, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
 
 
 @register.filter
@@ -421,9 +426,41 @@ def show_publication_status(resource):
     doi = resource.doi
     if doi.endswith(resource.short_id):
         return False
-    if doi.endswith(CrossRefSubmissionStatus.PENDING) and not doi.endswith(CrossRefSubmissionStatus.UPDATE_PENDING):
+    if (doi.endswith(DataciteSubmissionStatus.PENDING.value)
+            and not doi.endswith(DataciteSubmissionStatus.UPDATE_PENDING.value)):
         return True
-    if doi.endswith(CrossRefSubmissionStatus.FAILURE) and not doi.endswith(CrossRefSubmissionStatus.UPDATE_FAILURE):
+    if (doi.endswith(DataciteSubmissionStatus.FAILURE.value)
+            and not doi.endswith(DataciteSubmissionStatus.UPDATE_FAILURE.value)):
         return True
 
     return False
+
+
+@register.simple_tag
+def get_resource_url(short_id):
+    """
+    Returns the absolute URL for a resource given its short_id.
+    """
+    if not short_id:
+        return ""
+    return "/resource/{}/".format(short_id)
+
+
+@register.filter(name='to_date')
+def to_date(value):
+    """
+    Converts an ISO format date string into a datetime object.
+    """
+    if isinstance(value, str):
+        try:
+            # Handle ISO format with or without microseconds
+            if '.' in value:
+                return datetime.strptime(value, '%Y-%m-%dT%H:%M:%S.%f%z')
+            return datetime.strptime(value, '%Y-%m-%dT%H:%M:%S%z')
+        except (ValueError, TypeError):
+            try:
+                # Fallback for different ISO 8601 format
+                return datetime.fromisoformat(value.replace('Z', '+00:00'))
+            except (ValueError, TypeError):
+                return None
+    return value

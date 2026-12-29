@@ -5,39 +5,39 @@ import json
 import logging
 import os
 import sys
-import time
 import traceback
 import zipfile
 from datetime import date, datetime, timedelta
-from xml.etree import ElementTree
 
 import requests
+from billiard.exceptions import TimeLimitExceeded
+from billiard.einfo import ExceptionWithTraceback
 from celery.exceptions import TaskError
 from celery.result import states
 from celery.schedules import crontab
 from celery.signals import task_postrun
 from celery.worker.request import Request
 from django.conf import settings
+from django.core import management
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.mail import send_mail
 from django.db.models import F, Q
 from django.utils import timezone
+from hs_tracking.models import Variable
 from rest_framework import status
 
 from celery import Task, shared_task
-from django_irods.icommands import SessionException
-from django_irods.storage import IrodsStorage
+from django_s3.exceptions import SessionException
+from django_s3.storage import S3Storage
 from hs_access_control.models import GroupMembershipRequest
 from hs_collection_resource.models import CollectionDeletedResource
-from hs_core.enums import (CrossRefSubmissionStatus, CrossRefUpdate,
-                           RelationTypes)
+from hs_core.enums import (RelationTypes)
+from hs_core.exceptions import ResourceCopyException, ResourceVersioningException
 from hs_core.hydroshare import (create_empty_resource, current_site_url,
                                 set_dirty_bag_flag, utils)
 from hs_core.hydroshare.hs_bagit import (create_bag_metadata_files,
-                                         create_bagit_files_by_irods)
-from hs_core.hydroshare.resource import (deposit_res_metadata_with_crossref,
-                                         get_activated_doi, get_crossref_url,
-                                         get_resource_doi, update_quota_usage,)
+                                         create_bagit_files_by_s3)
+from hs_core.hydroshare.resource import (get_resource_doi, update_quota_usage,)
 from hs_core.models import BaseResource, ResourceFile, TaskNotification
 from hs_core.task_utils import get_or_create_task_notification
 from hs_file_types.models import (
@@ -55,6 +55,7 @@ from hs_file_types.models import (
 from hs_odm2.models import ODM2Variable
 from hydroshare.hydrocelery import app as celery_app
 from theme.models import QuotaMessage, User, UserQuota
+from theme.utils import get_user_profiles_missing_bucket_name
 
 FILE_TYPE_MAP = {"GenericLogicalFile": GenericLogicalFile,
                  "FileSetLogicalFile": FileSetLogicalFile,
@@ -74,6 +75,11 @@ FILE_TYPE_MAP = {"GenericLogicalFile": GenericLogicalFile,
 # by celery, despite our catch-all handler).
 logger = logging.getLogger('django')
 
+NIGHTLY_RESOURCE_REPAIR_DURATION = getattr(settings, 'NIGHTLY_RESOURCE_REPAIR_DURATION', 3600)
+NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION = getattr(
+    settings, 'NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION', 14400
+)
+
 
 class FileOverrideException(Exception):
     def __init__(self, error_message):
@@ -85,17 +91,39 @@ class HydroshareRequest(Request):
     https://docs.celeryq.dev/en/v5.2.7/userguide/tasks.html#requests-and-custom-requests
     '''
     def on_failure(self, exc_info, send_failed_event=True, return_ok=False):
+        # https://docs.celeryq.dev/en/v5.5.2/reference/celery.worker.request.html#celery.worker.request.Request.on_failure
+        # https://docs.celeryq.dev/en/v5.5.2/userguide/tasks.html#on_failure
+        # Get the exception value from the ExceptionInfo object
+        exc = exc_info.exception
+        if isinstance(exc, ExceptionWithTraceback):
+            exc = exc.exc
+
+        # Check for various time limit related scenarios with more comprehensive checks
+        is_time_limit_related = (
+            isinstance(exc, TimeLimitExceeded)
+            or (isinstance(exc, SystemExit) and exc.code == -9)
+        )
+
+        if is_time_limit_related:
+            # Log as info instead of warning, no email
+            logger.info(
+                f"Task {self.task.name} was terminated due to time limit constraints. "
+                f"This is expected behavior for long-running tasks. Exception: {exc_info}"
+            )
+        else:
+            # handle non timeout related failures
+            warning_message = f"Failure detected for task {self.task.name}. Exception: {exc_info}"
+            logger.warning(warning_message)
+            if not settings.DISABLE_TASK_EMAILS:
+                subject = 'Notification of failing Celery task'
+                send_mail(subject, warning_message, settings.DEFAULT_FROM_EMAIL, [settings.DEFAULT_DEVELOPER_EMAIL])
+
+        # Process the failure
         super(HydroshareRequest, self).on_failure(
             exc_info,
-            # always mark failed
-            send_failed_event=True,
-            return_ok=False
+            send_failed_event,
+            return_ok
         )
-        warning_message = f"Failure detected for task {self.task.name}. Exception: {exc_info}"
-        logger.warning(warning_message)
-        if not settings.DISABLE_TASK_EMAILS:
-            subject = 'Notification of failing Celery task'
-            send_mail(subject, warning_message, settings.DEFAULT_FROM_EMAIL, [settings.DEFAULT_DEVELOPER_EMAIL])
 
 
 class HydroshareTask(Task):
@@ -108,8 +136,7 @@ class HydroshareTask(Task):
     retry_backoff = True
     retry_backoff_max = 600
     retry_jitter = True
-    # soft_time_limit = 60 * 60 * 2  # 2 hours
-    time_limit = 60 * 60 * 2  # 2 hours
+    time_limit = getattr(settings, 'CELERY_TASK_TIME_LIMIT', 14400)  # default to 4 hours if not set
 
 
 @celery_app.on_after_finalize.connect
@@ -118,10 +145,14 @@ def setup_periodic_tasks(sender, **kwargs):
         logger.debug("Periodic tasks are disabled in SETTINGS")
     else:
         # Hourly
-        sender.add_periodic_task(crontab(minute=45), manage_task_hourly.s(), options={'queue': 'periodic'})
+        sender.add_periodic_task(crontab(minute=0), check_bucket_names.s(), options={'queue': 'periodic'})
 
         # Daily (times in UTC)
-        sender.add_periodic_task(crontab(minute=0, hour=3), nightly_metadata_review_reminder.s())
+        sender.add_periodic_task(crontab(minute=30, hour=2), clear_tokens.s(), options={'queue': 'periodic'})
+        sender.add_periodic_task(crontab(minute=0, hour=2), nightly_hs_tracking_cleanup.s(),
+                                 options={'queue': 'periodic'})
+        sender.add_periodic_task(crontab(minute=0, hour=3), nightly_metadata_review_reminder.s(),
+                                 options={'queue': 'periodic'})
         sender.add_periodic_task(crontab(minute=30, hour=3), nightly_zips_cleanup.s(), options={'queue': 'periodic'})
         sender.add_periodic_task(crontab(minute=0, hour=4), daily_odm2_sync.s(), options={'queue': 'periodic'})
         sender.add_periodic_task(crontab(minute=30, hour=4), daily_innactive_group_requests_cleanup.s(),
@@ -132,11 +163,9 @@ def setup_periodic_tasks(sender, **kwargs):
                                  options={'queue': 'periodic'})
         sender.add_periodic_task(crontab(minute=0, hour=6), nightly_cache_file_system_metadata.s(),
                                  options={'queue': 'periodic'})
-        sender.add_periodic_task(crontab(minute=30, hour=6), nightly_periodic_task_check.s(),
+        sender.add_periodic_task(crontab(minute=30, hour=6), task_notification_cleanup.s(),
                                  options={'queue': 'periodic'})
-        sender.add_periodic_task(crontab(minute=0, hour=7), daily_cleanup_tus_uploads.s(),
-                                 options={'queue': 'periodic'})
-        sender.add_periodic_task(crontab(minute=30, hour=7), task_notification_cleanup.s(),
+        sender.add_periodic_task(crontab(minute=0, hour=7), clear_django_sessions.s(),
                                  options={'queue': 'periodic'})
 
         # Monthly
@@ -150,18 +179,67 @@ def setup_periodic_tasks(sender, **kwargs):
 
 
 @celery_app.task(ignore_result=True, base=HydroshareTask)
-def daily_cleanup_tus_uploads():
-    """Periodic task to cleanup partial TUS uploads that remain in TUS_UPLOAD_DIR.
+def clear_tokens():
     """
-    # remove all files from the TUS_UPLOAD_DIR that are older than 24 hours
-    tus_upload_dir = settings.TUS_UPLOAD_DIR
-    if os.path.exists(tus_upload_dir):
-        for f in os.listdir(tus_upload_dir):
-            file_path = os.path.join(tus_upload_dir, f)
-            if os.path.isfile(file_path):
-                file_time = os.path.getmtime(file_path)
-                if (time.time() - file_time) > 86400:  # 24 hours in seconds
-                    os.remove(file_path)
+    Clear expired tokens from the database.
+    https://django-oauth-toolkit.readthedocs.io/en/latest/management_commands.html#createapplication
+    """
+    from oauth2_provider.models import clear_expired
+    clear_expired()
+
+
+@celery_app.task(ignore_result=True, base=HydroshareTask)
+def ensure_published_resources_have_bags():
+    """
+    Ensure that all published resources have bags created.
+    This task is run periodically to ensure that all published resources
+    have bags created for them.
+    """
+    published_res = BaseResource.objects.filter(raccess__published=True)
+    istorage = S3Storage()
+    for res in published_res:
+        logger.info(f"Checking resource {res.short_id} for bag creation...")
+        if res.getAVU("bag_modified") or not istorage.exists(res.bag_path):
+            logger.info(f"Resource {res.short_id} has been modified, creating bag...")
+            try:
+                create_bag_by_s3(res.short_id)
+            except Exception as e:
+                logger.error(f"Error creating bag for resource {res.short_id}: {e}")
+        else:
+            logger.info(f"Resource {res.short_id} has not been modified and bag exists, skipping bag creation.")
+
+
+@celery_app.task(ignore_result=True, base=HydroshareTask)
+def clear_django_sessions():
+    """
+    Clear expired Django sessions from the database.
+    """
+    management.call_command('clearsessions')
+    logger.info("Cleared expired Django sessions.")
+
+
+@celery_app.task(ignore_result=True, base=HydroshareTask)
+def check_bucket_names():
+    """
+    Check to notify when UserProfi`le is missing a bucket name
+    """
+    bad_ups = get_user_profiles_missing_bucket_name()
+
+    for up in bad_ups:
+        up._assign_bucket_name()
+        up.save()
+
+    if bad_ups and not settings.DISABLE_TASK_EMAILS:
+        string_of_bad_users = ', '.join([up.user.username for up in bad_ups])
+        email_msg = f'''
+        <p>Found {len(bad_ups)} UserProfiles without bucket names</p>:
+        <p>{string_of_bad_users}</p>
+        '''
+        send_mail(subject="UserProfiles missing bucket_name",
+                  message=email_msg,
+                  html_message=email_msg,
+                  from_email=settings.DEFAULT_FROM_EMAIL,
+                  recipient_list=[settings.DEFAULT_DEVELOPER_EMAIL])
 
 
 # Currently there are two different cleanups scheduled.
@@ -174,25 +252,25 @@ def nightly_zips_cleanup():
     zips_daily_date = "zips/{daily_date}".format(daily_date=date_folder)
     if __debug__:
         logger.debug("cleaning up {}".format(zips_daily_date))
-    istorage = IrodsStorage()
+    istorage = S3Storage()
     if istorage.exists(zips_daily_date):
         istorage.delete(zips_daily_date)
 
 
 @celery_app.task(ignore_result=True, base=HydroshareTask)
-def nightly_periodic_task_check():
-    with open("celery/periodic_tasks_last_executed.txt", mode='w') as file:
-        file.write(timezone.now().strftime('%m/%d/%y %H:%M:%S'))
+def nightly_hs_tracking_cleanup():
+    # trims the hs_tracking tables to the last 60 days
+    time_threshold = timezone.now() - timedelta(days=60)
+    Variable.objects.filter(timestamp__lt=time_threshold).delete()
 
 
-@celery_app.task(ignore_result=True, base=HydroshareTask)
+@celery_app.task(ignore_result=True, base=HydroshareTask, time_limit=NIGHTLY_RESOURCE_REPAIR_DURATION)
 def nightly_repair_resource_files():
     """
     Run repair_resource on resources updated in the last day
     """
-    from hs_core.management.utils import check_time, repair_resource
+    from hs_core.management.utils import repair_resource
     from hs_core.views.utils import get_default_admin_user
-    start_time = time.time()
     cuttoff_time = timezone.now() - timedelta(days=1)
     admin_user = get_default_admin_user()
     recently_updated_resources = BaseResource.objects \
@@ -204,38 +282,32 @@ def nightly_repair_resource_files():
     recently_updated_resources = recently_updated_resources.exclude(repaired__gte=cuttoff_time)
 
     repaired_resources = []
-    try:
-        for res in recently_updated_resources:
-            check_time(start_time, settings.NIGHTLY_RESOURCE_REPAIR_DURATION)
-            is_corrupt = False
-            try:
-                _, missing_django, dangling_in_django = repair_resource(res, logger, user=admin_user)
-                is_corrupt = missing_django > 0 or dangling_in_django > 0
-            except ObjectDoesNotExist:
-                logger.info("nightly_repair_resource_files encountered dangling iRods files for a nonexistent resource")
-            if is_corrupt:
-                repaired_resources.append(res)
+    for res in recently_updated_resources:
+        is_corrupt = False
+        try:
+            _, missing_django, dangling_in_django = repair_resource(res, logger, user=admin_user)
+            is_corrupt = missing_django > 0 or dangling_in_django > 0
+        except ObjectDoesNotExist:
+            logger.info("nightly_repair_resource_files encountered dangling S3 files for a nonexistent resource")
+        if is_corrupt:
+            repaired_resources.append(res)
 
-        # spend any remaining time fixing resources that haven't been checked
-        # followed by those previously checked, prioritizing the oldest checked date
-        recently_updated_rids = [res.short_id for res in recently_updated_resources]
-        not_recently_updated = BaseResource.objects \
-            .exclude(short_id__in=recently_updated_rids) \
-            .exclude(raccess__published=True) \
-            .order_by(F('files_checked').asc(nulls_first=True))
-        for res in not_recently_updated:
-            check_time(start_time, settings.NIGHTLY_RESOURCE_REPAIR_DURATION)
-            is_corrupt = False
-            try:
-                _, missing_django, dangling_in_django = repair_resource(res, logger, user=admin_user)
-                is_corrupt = missing_django > 0 or dangling_in_django > 0
-            except ObjectDoesNotExist:
-                logger.info("nightly_repair_resource_files encountered dangling iRods files for a nonexistent resource")
-            if is_corrupt:
-                repaired_resources.append(res)
-    except TimeoutError:
-        logger.info(f"nightly_repair_resource_files terminated after \
-                    {settings.NIGHTLY_RESOURCE_REPAIR_DURATION} seconds")
+    # spend any remaining time fixing resources that haven't been checked
+    # followed by those previously checked, prioritizing the oldest checked date
+    recently_updated_rids = [res.short_id for res in recently_updated_resources]
+    not_recently_updated = BaseResource.objects \
+        .exclude(short_id__in=recently_updated_rids) \
+        .exclude(raccess__published=True) \
+        .order_by(F('files_checked').asc(nulls_first=True))
+    for res in not_recently_updated:
+        is_corrupt = False
+        try:
+            _, missing_django, dangling_in_django = repair_resource(res, logger, user=admin_user)
+            is_corrupt = missing_django > 0 or dangling_in_django > 0
+        except ObjectDoesNotExist:
+            logger.info("nightly_repair_resource_files encountered dangling S3 files for a nonexistent resource")
+        if is_corrupt:
+            repaired_resources.append(res)
 
     if settings.NOTIFY_OWNERS_AFTER_RESOURCE_REPAIR:
         for res in repaired_resources:
@@ -271,12 +343,12 @@ def repair_resource_before_publication(res_id):
                       recipient_list=[settings.DEFAULT_DEVELOPER_EMAIL])
 
     try:
-        res.get_crossref_deposit_xml()
+        res.get_datacite_deposit_json()
     except Exception:
         res_url = current_site_url() + res.get_absolute_url()
 
         email_msg = f'''
-        <p>We were unable to generate Crossref xml in the following resource that is under review for publication:
+        <p>We were unable to generate Datacite xml in the following resource that is under review for publication:
         <a href="{res_url}">{res_url}</a></p>
         <p>Error details:</p>
         <p>{traceback.format_exc()}</p>
@@ -320,139 +392,6 @@ def notify_owners_of_resource_repair(resource):
 
 
 @celery_app.task(ignore_result=True, base=HydroshareTask)
-def manage_task_hourly():
-    # The hourly running task do DOI activation check
-
-    # Check DOI activation on failed and pending resources and send email.
-    msg_lst = []
-    # retrieve all published resources with failed metadata deposition with CrossRef if any and
-    # retry metadata deposition - this should check both 'failure' and 'update_failure' flags
-    failed_resources = BaseResource.objects.filter(raccess__published=True,
-                                                   doi__endswith=CrossRefSubmissionStatus.FAILURE.value)
-    for res in failed_resources:
-        meta_published_date = res.metadata.dates.all().filter(type='published').first()
-        if meta_published_date:
-            pub_date = meta_published_date
-            pub_date = pub_date.start_date.strftime('%m/%d/%Y')
-            act_doi = get_activated_doi(res.doi)
-            response = deposit_res_metadata_with_crossref(res)
-            if response.status_code == status.HTTP_200_OK:
-                # retry of metadata deposition succeeds, change resource flag from failure
-                # to pending
-                if CrossRefSubmissionStatus.UPDATE_FAILURE in res.doi:
-                    res.doi = get_resource_doi(res.short_id, CrossRefSubmissionStatus.UPDATE_PENDING)
-                else:
-                    res.doi = get_resource_doi(res.short_id, CrossRefSubmissionStatus.PENDING)
-                res.save()
-            else:
-                # retry of metadata deposition failed again, notify admin
-                if CrossRefSubmissionStatus.UPDATE_FAILURE not in res.doi:
-                    # this is the case of retry of initial deposit (deposit when publishing the resource)
-                    msg = f"Metadata deposition with CrossRef for the published resource " \
-                          f"DOI {act_doi} failed again after retry with first metadata " \
-                          f"deposition requested since {pub_date}."
-                else:
-                    # this is the case of updating crossref metadata deposit as a result of resource metadata change
-                    # subsequent to the initial deposit
-                    msg = f"Metadata UPDATE deposition with CrossRef for the published resource " \
-                          f"DOI {act_doi} failed again after retry."
-
-                msg_lst.append(msg)
-                logger.debug(response.content)
-        else:
-            msg_lst.append("{res_id} does not have published date in its metadata.".format(
-                res_id=res.short_id))
-
-    # get all published resources with doi ending with 'pending' or 'update_pending'
-    pending_resources = BaseResource.objects.filter(raccess__published=True,
-                                                    doi__endswith=CrossRefSubmissionStatus.PENDING.value)
-    for res in pending_resources:
-        # save the doi status
-        is_metadata_update = CrossRefSubmissionStatus.UPDATE_PENDING.value in res.doi
-        meta_published_date = res.metadata.dates.all().filter(type='published').first()
-        if meta_published_date:
-            pub_date = meta_published_date
-            pub_date = pub_date.start_date.strftime('%m/%d/%Y')
-            act_doi = get_activated_doi(res.doi)
-            main_url = get_crossref_url()
-            # ref: https://www.crossref.org/documentation/register-maintain-records/verify-your-registration/submission-queue-and-log/  # noqa
-            req_str = '{MAIN_URL}servlet/submissionDownload?usr={USERNAME}&pwd=' \
-                      '{PASSWORD}&file_name={FILE_NAME}&type={TYPE}'
-            response = requests.get(req_str.format(MAIN_URL=main_url,
-                                                   USERNAME=settings.CROSSREF_LOGIN_ID,
-                                                   PASSWORD=settings.CROSSREF_LOGIN_PWD,
-                                                   FILE_NAME=f"{res.short_id}_deposit_metadata.xml",
-                                                   TYPE='result'),
-                                    verify=False)
-            root = ElementTree.fromstring(response.content)
-            rec_cnt_elem = root.find('.//record_count')
-            failure_cnt_elem = root.find('.//failure_count')
-            # ref: https://www.crossref.org/documentation/register-maintain-records/verify-your-registration/interpret-submission-logs/ # noqa
-            success = False
-            if rec_cnt_elem is not None and failure_cnt_elem is not None:
-                rec_cnt = int(rec_cnt_elem.text)
-                failure_cnt = int(failure_cnt_elem.text)
-                if rec_cnt > 0 and failure_cnt == 0:
-                    res.doi = act_doi
-                    res.save()
-                    success = True
-                    # create bag and compute checksum for published resource to meet DataONE requirement
-                    create_bag_by_irods(res.short_id)
-                elif failure_cnt > 0 :
-                    # set the doi status to failure
-                    if CrossRefSubmissionStatus.UPDATE_PENDING in res.doi:
-                        res.doi = get_resource_doi(res.short_id, CrossRefSubmissionStatus.UPDATE_FAILURE)
-                    else:
-                        res.doi = get_resource_doi(res.short_id, CrossRefSubmissionStatus.FAILURE)
-                    res.save()
-            if not success:
-                if CrossRefSubmissionStatus.UPDATE_PENDING not in res.doi:
-                    # this is the case of initial deposit when publishing the resource
-                    msg = f"Published resource DOI {act_doi} is not yet activated with request " \
-                          f"data deposited since {pub_date}."
-                else:
-                    # this is the case of updating crossref metadata deposit
-                    msg = (f"Request to update CrossRef deposit for published resource DOI {act_doi} "
-                           f"is still in a pending state.")
-
-                msg_lst.append(msg)
-                logger.debug(response.content)
-            else:
-                if is_metadata_update:
-                    logger.info("Crossref deposit successfully updated for resource {}".format(res.short_id))
-                else:
-                    notify_owners_of_publication_success(res)
-        else:
-            msg_lst.append("{res_id} does not have published date in its metadata.".format(
-                res_id=res.short_id))
-
-    # get all un-published resources with doi ending in 'pending or 'update_pending'
-    pending_unpublished_resources = BaseResource.objects.filter(raccess__published=False,
-                                                                doi__endswith=CrossRefSubmissionStatus.PENDING.value)
-    for res in pending_unpublished_resources:
-        msg_lst.append(f"{res.short_id} has pending in DOI but resource_access shows unpublished. "
-                       "This indicates an issue with the resource, please notify a developer")
-
-    if msg_lst and not settings.DISABLE_TASK_EMAILS:
-        email_msg = '\n'.join(msg_lst)
-        subject = 'Notification of pending DOI deposition/activation of published resources'
-        # send email for people monitoring and follow-up as needed
-        send_mail(subject, email_msg, settings.DEFAULT_FROM_EMAIL, [settings.DEFAULT_DEVELOPER_EMAIL])
-
-    # update crossref deposit for published resource for which relevant metadata has been updated
-    # excludes published resources that have either 'pending' or 'update_pending' in doi
-    update_deposit_resources = BaseResource.objects \
-        .filter(raccess__published=True,
-                extra_data__contains={CrossRefUpdate.UPDATE.value: 'True'}) \
-        .exclude(doi__endswith=CrossRefSubmissionStatus.PENDING.value)
-
-    for res in update_deposit_resources:
-        _update_crossref_deposit(res)
-        res.extra_data[CrossRefUpdate.UPDATE.value] = 'False'
-        res.save()
-
-
-@celery_app.task(ignore_result=True, base=HydroshareTask)
 def update_from_geoconnex_task():
     loop = asyncio.get_event_loop()
     loop.run_until_complete(utils.update_geoconnex_texts())
@@ -485,14 +424,17 @@ def nightly_metadata_review_reminder():
                 send_mail(subject, email_msg, settings.DEFAULT_FROM_EMAIL, recipients)
 
 
-def notify_owners_of_publication_success(resource):
+@celery_app.task(ignore_result=True, base=HydroshareTask)
+def notify_owners_of_publication_success(short_id):
     """
     Sends email notification to resource owners on publication success
 
     :param resource: a resource that has been published
     :return:
     """
+    resource = utils.get_resource_by_shortkey(short_id)
     res_url = current_site_url() + resource.get_absolute_url()
+    doi = f"{settings.DATACITE_PREFIX}/hs.{resource.short_id}"
 
     email_msg = f'''Dear Resource Owner,
     <p>The following resource that you submitted for publication:
@@ -500,10 +442,9 @@ def notify_owners_of_publication_success(resource):
     {res_url}</a>
     has been reviewed and determined to meet HydroShare's minimum metadata standards and community guidelines.</p>
 
-    <p>The publication request was processed by <a href="https://www.crossref.org/">Crossref.org</a>.
+    <p>The publication request was processed by <a href="https://www.Datacite.org/">Datacite.org</a>.
     The Digital Object Identifier (DOI) for your resource is:
-    <a href="{get_resource_doi(resource.short_id)}">https://doi.org/10.4211/hs.{resource.short_id}</a></p>
-
+    <a href="{get_resource_doi(resource.short_id)}">https://doi.org/{doi}</a></p>
     <p>Thank you,</p>
     <p>The HydroShare Team</p>
     '''
@@ -513,6 +454,89 @@ def notify_owners_of_publication_success(resource):
                   html_message=email_msg,
                   from_email=settings.DEFAULT_FROM_EMAIL,
                   recipient_list=[o.email for o in resource.raccess.owners.all()])
+
+
+@celery_app.task(ignore_result=True, base=HydroshareTask)
+def notify_developers_of_publication_failure(short_id, error=None, exc_info=None, extra_context=None):
+    """
+    Sends a failure notification email to developers/admins when a resource publication fails.
+
+    :param resource: the resource that failed to publish
+    :param error: optional short error message (str)
+    :param exc_info: optional exception (Exception) or a tuple as from sys.exc_info()
+    :param extra_context: optional dict with extra diagnostic info (e.g., {'task_id': '...', 'worker': '...'})
+    :return: None
+    """
+    if getattr(settings, "DISABLE_TASK_EMAILS", False):
+        return
+
+    resource = utils.get_resource_by_shortkey(short_id)
+    res_url = current_site_url() + resource.get_absolute_url()
+    doi = f"{settings.DATACITE_PREFIX}/hs.{resource.short_id}"
+    owners = ", ".join([o.email for o in resource.raccess.owners.all()])
+
+    # Build a concise text/HTML body with diagnostics
+    when = timezone.now().strftime("%Y-%m-%d %H:%M:%S %Z")
+    error_text = str(error).strip() if error else "N/A"
+
+    tb_text = ""
+    if exc_info:
+        if isinstance(exc_info, BaseException):
+            tb_text = "".join(traceback.format_exception(type(exc_info), exc_info, exc_info.__traceback__))
+        elif isinstance(exc_info, tuple):
+            tb_text = "".join(traceback.format_exception(*exc_info))
+
+    extra_html = ""
+    if extra_context:
+        rows = "".join(
+            f"<tr><td style='padding:4px 8px;'><strong>{k}</strong></td><td style='padding:4px 8px;'>{v}</td></tr>"
+            for k, v in extra_context.items()
+        )
+        extra_html = f"""
+        <h4>Extra Context</h4>
+        <table border="1" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+            {rows}
+        </table>
+        """
+
+    html_msg = f"""<p><strong>Publication Failure Detected</strong></p>
+    <p><strong>When:</strong> {when}</p>
+    <p><strong>Resource:</strong> <a href="{res_url}">{res_url}</a></p>
+    <p><strong>Resource ID:</strong> {resource.short_id}</p>
+    <p><strong>Title:</strong> {getattr(resource, 'title', '(unknown)')}</p>
+    <p><strong>Owners:</strong> {owners or '(none found)'}</p>
+    <p><strong>Intended DOI:</strong> <a href="{get_resource_doi(resource.short_id)}">https://doi.org/{doi}</a></p>
+    <p><strong>Error:</strong> {error_text}</p>
+    {"<pre style='white-space:pre-wrap;border:1px solid #ddd;padding:8px;'>" + tb_text + "</pre>" if tb_text else ""}
+    {extra_html}
+    <p>Please investigate and re-run as appropriate.</p>
+    """
+
+    text_msg = (
+        "Publication Failure Detected\n"
+        f"When: {when}\n"
+        f"Resource: {res_url}\n"
+        f"Resource ID: {resource.short_id}\n"
+        f"Title: {getattr(resource, 'title', '(unknown)')}\n"
+        f"Owners: {owners or '(none found)'}\n"
+        f"Intended DOI: https://doi.org/{doi}\n"
+        f"Error: {error_text}\n\n"
+        f"{tb_text if tb_text else ''}\n"
+        f"{'Extra Context: ' + str(extra_context) if extra_context else ''}\n"
+        "Please investigate and re-run as appropriate.\n"
+    )
+
+    subject = f"[HydroShare] Publication FAILED for resource {resource.short_id}"
+
+    recipients = getattr(settings, "DEFAULT_DEVELOPER_EMAIL", None)
+    if recipients:
+        send_mail(
+            subject=subject,
+            message=text_msg,
+            html_message=html_msg,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=recipients,
+        )
 
 
 @celery_app.task(ignore_result=True, base=HydroshareTask)
@@ -740,8 +764,8 @@ def add_zip_file_contents_to_resource(pk, zip_file_path):
 def create_temp_zip(resource_id, input_path, output_path, aggregation_name=None, sf_zip=False):
     """ Create temporary zip file from input_path and store in output_path
     :param resource_id: the short_id of a resource
-    :param input_path: full irods path of input starting with federation path
-    :param output_path: full irods path of output starting with federation path
+    :param input_path: full S3 path of input starting with federation path
+    :param output_path: full S3 path of output starting with federation path
     :param aggregation_name: The name of the aggregation to zip
     :param sf_zip: signals a single file to zip
     """
@@ -750,7 +774,7 @@ def create_temp_zip(resource_id, input_path, output_path, aggregation_name=None,
     aggregation = None
     if aggregation_name:
         aggregation = res.get_aggregation_by_aggregation_name(aggregation_name)
-    istorage = res.get_irods_storage()  # invoke federated storage as necessary
+    istorage = res.get_s3_storage()  # invoke federated storage as necessary
 
     if res.resource_type == "CompositeResource":
         if '/data/contents/' in input_path:
@@ -760,18 +784,7 @@ def create_temp_zip(resource_id, input_path, output_path, aggregation_name=None,
             res.create_aggregation_meta_files()
 
     if aggregation or sf_zip:
-        # input path points to single file aggregation
-        # ensure that foo.zip contains aggregation metadata
-        # by copying these into a temp subdirectory foo/foo parallel to where foo.zip is stored
-        temp_folder_name, ext = os.path.splitext(output_path)  # strip zip to get scratch dir
-        head, tail = os.path.split(temp_folder_name)  # tail is unqualified folder name "foo"
-        out_with_folder = os.path.join(temp_folder_name, tail)  # foo/foo is subdir to zip
-        # in the case of user provided zip file name, out_with_folder path may not end with
-        # aggregation file name
-        aggr_filename = os.path.basename(input_path)
-        if not out_with_folder.endswith(aggr_filename):
-            out_with_folder = os.path.join(os.path.dirname(out_with_folder), aggr_filename)
-        istorage.copyFiles(input_path, out_with_folder)
+        files_to_zip = [input_path]
         if not aggregation:
             if '/data/contents/' in input_path:
                 short_path = input_path.split('/data/contents/')[1]  # strip /data/contents/
@@ -783,45 +796,30 @@ def create_temp_zip(resource_id, input_path, output_path, aggregation_name=None,
                 pass
 
         if aggregation:
-            try:
-                istorage.copyFiles(aggregation.map_file_path,
-                                   os.path.join(temp_folder_name, os.path.basename(aggregation.map_file_path)))
-            except SessionException:
-                logger.error("cannot copy {}".format(aggregation.map_file_path))
-            try:
-                istorage.copyFiles(aggregation.metadata_file_path,
-                                   os.path.join(temp_folder_name, os.path.basename(aggregation.metadata_file_path)))
-            except SessionException:
-                logger.error("cannot copy {}".format(aggregation.metadata_file_path))
+            files_to_zip = [input_path]
+            if istorage.exists(aggregation.map_file_path):
+                files_to_zip.append(aggregation.map_file_path)
+            if istorage.exists(aggregation.metadata_file_path):
+                files_to_zip.append(aggregation.metadata_file_path)
             if aggregation.is_model_program or aggregation.is_model_instance:
-                try:
-                    istorage.copyFiles(aggregation.schema_file_path,
-                                       os.path.join(temp_folder_name, os.path.basename(aggregation.schema_file_path)))
-                except SessionException:
-                    logger.error("cannot copy {}".format(aggregation.schema_file_path))
+                if istorage.exists(aggregation.schema_file_path):
+                    files_to_zip.append(aggregation.schema_file_path)
                 if aggregation.is_model_instance:
-                    try:
-                        basename = os.path.basename(aggregation.schema_values_file_path)
-                        istorage.copyFiles(aggregation.schema_values_file_path,
-                                           os.path.join(temp_folder_name, basename))
-                    except SessionException:
-                        logger.error("cannot copy {}".format(aggregation.schema_values_file_path))
+                    if istorage.exists(aggregation.schema_values_file_path):
+                        files_to_zip.append(aggregation.schema_values_file_path)
             for file in aggregation.files.all():
-                try:
-                    istorage.copyFiles(file.storage_path,
-                                       os.path.join(temp_folder_name, os.path.basename(file.storage_path)))
-                except SessionException:
-                    logger.error("cannot copy {}".format(file.storage_path))
-        istorage.zipup(temp_folder_name, output_path)
-        istorage.delete(temp_folder_name)  # delete working directory; this isn't the zipfile
+                if istorage.exists(file.storage_path):
+                    files_to_zip.append(file.storage_path)
+        istorage.zipup(output_path, *set(files_to_zip), in_prefix=os.path.dirname(input_path))
     else:  # regular folder to zip
-        istorage.zipup(input_path, output_path)
-    return istorage.signed_url(output_path)
+        istorage.zipup(output_path, input_path)
+    res.update_download_count()
+    return istorage.signed_url(output_path, expire=settings.TASK_PRESIGNED_URL_EXPIRY_SECONDS)
 
 
 @shared_task
-def create_bag_by_irods(resource_id, create_zip=True):
-    """Create a resource bag on iRODS side by running the bagit rule and ibun zip.
+def create_bag_by_s3(resource_id, create_zip=True):
+    """Create a resource bag on S3 side
     This function runs as a celery task, invoked asynchronously so that it does not
     block the main web thread when it creates bags for very large files which will take some time.
     :param
@@ -832,7 +830,7 @@ def create_bag_by_irods(resource_id, create_zip=True):
     """
     res = utils.get_resource_by_shortkey(resource_id)
 
-    istorage = res.get_irods_storage()
+    istorage = res.get_s3_storage()
 
     bag_path = res.bag_path
 
@@ -845,25 +843,26 @@ def create_bag_by_irods(resource_id, create_zip=True):
     bag_modified = res.getAVU("bag_modified")
     bag_modified = bag_modified is None or bag_modified
     if metadata_dirty or bag_modified:
-        create_bagit_files_by_irods(res, istorage)
+        create_bagit_files_by_s3(res, istorage)
 
     if create_zip:
-        irods_bagit_input_path = res.get_irods_path(resource_id, prepend_short_id=False)
+        bagit_input_path = res.get_s3_path(resource_id, prepend_short_id=False)
 
         # only proceed when the resource is not deleted potentially by another request
         # when being downloaded
-        is_exist = istorage.exists(irods_bagit_input_path)
+        is_exist = istorage.exists(bagit_input_path)
         if is_exist:
             try:
                 if istorage.exists(bag_path):
                     istorage.delete(bag_path)
-                istorage.zipup(irods_bagit_input_path, bag_path)
+                istorage.zipup(bag_path, bagit_input_path)
+                res.setAVU("bag_modified", False)
                 if res.raccess.published:
                     # compute checksum to meet DataONE distribution requirement
                     chksum = istorage.checksum(bag_path)
                     res.bag_checksum = chksum
-                res.setAVU("bag_modified", False)
-                return istorage.signed_url(bag_path)
+                res.update_download_count()
+                return istorage.signed_url(bag_path, expire=settings.TASK_PRESIGNED_URL_EXPIRY_SECONDS)
             except SessionException as ex:
                 raise SessionException(-1, '', ex.stderr)
         else:
@@ -904,7 +903,7 @@ def copy_resource_task(ori_res_id, new_res_id=None, request_username=None):
     except Exception as ex:
         if new_res:
             new_res.delete()
-        raise utils.ResourceCopyException(str(ex))
+        raise ResourceCopyException(str(ex))
 
 
 @shared_task
@@ -963,7 +962,7 @@ def create_new_version_resource_task(ori_res_id, username, new_res_id=None):
     except Exception as ex:
         if new_res:
             new_res.delete()
-        raise utils.ResourceVersioningException(str(ex))
+        raise ResourceVersioningException(str(ex))
     finally:
         # release the lock regardless
         ori_res.locked_time = None
@@ -1018,7 +1017,13 @@ def delete_resource_task(resource_id, request_username=None):
         collection_res.metadata.relations.filter(type='hasPart', value__endswith=res.short_id).delete()
         set_dirty_bag_flag(collection_res)
 
+    zone = UserQuota.objects.get(user=res.quota_holder).zone
+    istorage = res.get_s3_storage()
+
     res.delete()
+
+    # removes any dangling metadata files at the resource prefix
+    istorage.delete_resource_in_zone(res.short_id, zone)
     if request_username:
         # if the deleted resource is part of any collection resource, then for each of those collection
         # create a CollectionDeletedResource object which can then be used to list collection deleted
@@ -1090,8 +1095,8 @@ def resource_debug(resource_id):
     """Update web services hosted by GeoServer and HydroServer.
     """
     resource = utils.get_resource_by_shortkey(resource_id)
-    from hs_core.management.utils import check_irods_files
-    return check_irods_files(resource, log_errors=False, return_errors=True)
+    from hs_core.management.utils import check_s3_files
+    return check_s3_files(resource, log_errors=False, return_errors=True)
 
 
 @shared_task
@@ -1117,9 +1122,9 @@ def unzip_task(user_pk, res_id, zip_with_rel_path, bool_remove_original, overwri
 
 @shared_task
 def move_aggregation_task(res_id, file_type_id, file_type, tgt_path):
-    from hs_core.views.utils import rename_irods_file_or_folder_in_django
+    from hs_core.views.utils import rename_s3_file_or_folder_in_django
     res = utils.get_resource_by_shortkey(res_id)
-    istorage = res.get_irods_storage()
+    istorage = res.get_s3_storage()
     res_files = []
     file_type_obj = FILE_TYPE_MAP[file_type]
     aggregation = file_type_obj.objects.get(id=file_type_id)
@@ -1133,7 +1138,7 @@ def move_aggregation_task(res_id, file_type_id, file_type, tgt_path):
             tgt_full_path = os.path.join(res.file_path, os.path.basename(file.storage_path))
 
         istorage.moveFile(file.storage_path, tgt_full_path)
-        rename_irods_file_or_folder_in_django(res, file.storage_path, tgt_full_path)
+        rename_s3_file_or_folder_in_django(res, file.storage_path, tgt_full_path)
     if tgt_path:
         new_aggregation_name = os.path.join(tgt_path, os.path.basename(orig_aggregation_name))
     else:
@@ -1148,7 +1153,7 @@ def move_aggregation_task(res_id, file_type_id, file_type, tgt_path):
 def set_resource_files_system_metadata(resource_id):
     """
     Sets size, checksum, and modified time for resource files by getting these values
-    from iRODS and stores in db
+    from S3 and stores in db
     :param resource_id: the id of the resource for which to set system metadata for all files currently missing
     these metadata in db
     """
@@ -1161,15 +1166,14 @@ def set_resource_files_system_metadata(resource_id):
                                      batch_size=settings.BULK_UPDATE_CREATE_BATCH_SIZE)
 
 
-@celery_app.task(ignore_result=True, base=HydroshareTask)
+@celery_app.task(ignore_result=True, base=HydroshareTask, time_limit=NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION)
 def nightly_cache_file_system_metadata():
     """
     Generate and store file checksums and modified times for a subset of resources
     """
-    from hs_core.management.utils import check_time
 
     def set_res_files_system_metadata(resource):
-        # exclude files with size 0 (file missing in irods)
+        # exclude files with size 0 (file missing in S3)
         res_files = resource.files.filter(
             Q(_checksum__isnull=True)
             | Q(_modified_time__isnull=True)
@@ -1179,26 +1183,20 @@ def nightly_cache_file_system_metadata():
 
         ResourceFile.objects.bulk_update(res_files, ResourceFile.system_meta_fields(),
                                          batch_size=settings.BULK_UPDATE_CREATE_BATCH_SIZE)
-    start_time = time.time()
     cuttoff_time = timezone.now() - timedelta(days=1)
     recently_updated_resources = BaseResource.objects \
         .filter(updated__gte=cuttoff_time)
-    try:
-        for res in recently_updated_resources:
-            check_time(start_time, settings.NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION)
-            set_res_files_system_metadata(res)
 
-        # spend any remaining time generating filesystem metadata starting with most recently edited resources
-        recently_updated_rids = [res.short_id for res in recently_updated_resources]
-        less_recently_updated = BaseResource.objects \
-            .exclude(short_id__in=recently_updated_rids) \
-            .order_by('-updated')
-        for res in less_recently_updated:
-            check_time(start_time, settings.NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION)
-            set_res_files_system_metadata(res)
-    except TimeoutError:
-        logger.info(f"nightly_cache_file_system_metadata terminated after \
-                    {settings.NIGHTLY_GENERATE_FILESYSTEM_METADATA_DURATION} seconds")
+    for res in recently_updated_resources:
+        set_res_files_system_metadata(res)
+
+    # spend any remaining time generating filesystem metadata starting with most recently edited resources
+    recently_updated_rids = [res.short_id for res in recently_updated_resources]
+    less_recently_updated = BaseResource.objects \
+        .exclude(short_id__in=recently_updated_rids) \
+        .order_by('-updated')
+    for res in less_recently_updated:
+        set_res_files_system_metadata(res)
 
 
 @celery_app.task(ignore_result=True, base=HydroshareTask)
@@ -1257,29 +1255,3 @@ def task_notification_cleanup():
     """
     day_ago = datetime.today() - timedelta(days=1)
     TaskNotification.objects.filter(created__lte=day_ago).delete()
-
-
-@shared_task
-def update_crossref_meta_deposit(res_id):
-    """
-    Update the metadata deposit for a published resource with Crossref
-    """
-    resource = utils.get_resource_by_shortkey(res_id)
-    if not resource.raccess.published:
-        raise ValidationError("Resource {} is not a published resource".format(res_id))
-    _update_crossref_deposit(resource)
-
-
-def _update_crossref_deposit(resource):
-    logger.info(f"Updating Crossref metadata deposit for published resource: {resource.short_id}")
-    resource.doi = get_resource_doi(resource.short_id, CrossRefSubmissionStatus.UPDATE_PENDING)
-    resource.save()
-    response = deposit_res_metadata_with_crossref(resource)
-    if not response.status_code == status.HTTP_200_OK:
-        # resource metadata deposition failed from CrossRef - set failure flag to be retried in a
-        # crontab celery task
-        err_msg = (f"Received a {response.status_code} from Crossref while updating "
-                   f"metadata for published resource: {resource.short_id}")
-        logger.error(err_msg)
-        resource.doi = get_resource_doi(resource.short_id, CrossRefSubmissionStatus.UPDATE_FAILURE)
-        resource.save()
