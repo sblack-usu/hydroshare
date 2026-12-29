@@ -54,7 +54,7 @@ lo=100
 for n in 100 1000 2000 5000; do
   if [ "$n" != 100 ]; then csv_worker run upload "$lo" "$n"; fi
   csv_worker measure "$n" batch
-  node ui/scale.mjs "$rid" "$n"
+  node tests/ui/scale.mjs "$rid" "$n"
   lo=$n
 done
 csv_worker check_csv

@@ -1,19 +1,20 @@
 name: standalone-repository
 x-common: &common
-  PYTHONPATH: /repo/runtime:/repo:/repo/hs_s3_auth:/app
+  PYTHONPATH: /repo:/repo/hs_s3_auth:/app
   CELERY_BROKER_URL: redis://redis:6379/0
   AWS_DEFAULT_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: "true"
   PYTHONDONTWRITEBYTECODE: "1"
   PROFILE: ${PROFILE:-generic}
 x-app: &app
-  image: ${COMPOSE_PROJECT_NAME}-api
-  build: runtime
+  image: ${REPOSITORY_API_IMAGE:-${COMPOSE_PROJECT_NAME}-api}
+  build: repository_api
   environment:
     <<: *common
     SIGN_KEY: ${SIGN_KEY:?use start.sh}
   volumes:
-    - ./runtime:/repo/runtime:ro
+    - ./repository_api:/repo/repository_api:ro
+    - ./tests:/repo/tests:ro
     - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
     - ./hs_access_control:/repo/hs_access_control:ro
     - ./hs_s3_auth/api:/repo/hs_s3_auth/api:ro
@@ -45,19 +46,19 @@ services:
       LOCAL_LOOPBACK_DEMO: '1'
       BOB: ${BOB}
     volumes:
-      - ./runtime:/repo/runtime:ro
+      - ./repository_api:/repo/repository_api:ro
       - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
       - ./hs_access_control:/repo/hs_access_control:ro
       - ./hs_discover/search_indexes:/repo/hs_discover/search_indexes:ro
       - db:/db
-    command: python runtime/initialize.py
+    command: python -m repository_api.initialize
     depends_on:
       redis: {condition: service_started}
       minio: {condition: service_started}
       atlas: {condition: service_healthy}
   auth:
     <<: *app
-    command: uvicorn auth:app --host 0.0.0.0 --port 8001
+    command: uvicorn repository_api.auth:app --host 0.0.0.0 --port 8001
     depends_on:
       initialize: {condition: service_completed_successfully}
       redis: {condition: service_started}
@@ -68,24 +69,25 @@ services:
       <<: *common
       AUTH_SERVICE_URL: http://auth:8001
       STORE_KEY: ${STORE_KEY}
-    command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000
-    volumes: ["./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro","./runtime:/repo/runtime:ro","./hs_s3_proxy/api:/app/api:ro"]
+    command: python -m uvicorn repository_api.gateway:app --host 0.0.0.0 --port 9000
+    volumes: ["./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro","./repository_api:/repo/repository_api:ro","./hs_s3_proxy/api:/app/api:ro"]
     ports: ["127.0.0.1:${REPO_S3_PORT:-19191}:9000"]
     depends_on: [auth]
   worker:
     image: ${EXTRACT_IMAGE:-standalone-repository-worker}
-    build: {context: ., dockerfile: runtime/worker.Dockerfile}
+    build: {context: ., dockerfile: repository_api/worker.Dockerfile}
     working_dir: /repo
     environment:
       <<: *common
       STORE_KEY: ${STORE_KEY}
     volumes:
-      - ./runtime:/repo/runtime:ro
+      - ./repository_api:/repo/repository_api:ro
       - ./hs_cloudnative_schemas/schema/json_schemas:/schemas:ro
+      - ./tests:/repo/tests:ro
       - ./hs_extract:/repo/hs_extract:ro
       - ./hs_event_s3:/repo/hs_event_s3:ro
       - ./hs_cloudnative_schemas:/repo/hs_cloudnative_schemas:ro
-    command: celery -A jobs:app worker -Q extract,s3_events --pool=solo --concurrency=1 --loglevel=WARNING
+    command: celery -A repository_api.jobs:app worker -Q extract,s3_events --pool=solo --concurrency=1 --loglevel=WARNING
     depends_on:
       initialize: {condition: service_completed_successfully}
       redis: {condition: service_started}
@@ -100,7 +102,7 @@ services:
       DATACITE_TEST_PREFIX: ${DATACITE_TEST_PREFIX:-}
       DATACITE_TEST_PUBLISHER: ${DATACITE_TEST_PUBLISHER:-}
       DATACITE_TEST_LANDING: ${DATACITE_TEST_LANDING:-}
-    command: uvicorn web:app --host 0.0.0.0 --port 8000
+    command: uvicorn repository_api.main:app --host 0.0.0.0 --port 8000
     ports: ["127.0.0.1:${REPO_PORT:-19190}:8000"]
     depends_on: [proxy, worker]
 volumes:

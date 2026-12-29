@@ -3,4 +3,4 @@ node_modules
 hydroshare/local_settings.py
 config/hydroshare-config.sh
 .env
-ui/dist
+tests/ui/dist

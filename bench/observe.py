@@ -4,7 +4,7 @@ import os
 import time
 import redis
 from celery.signals import task_prerun, task_postrun
-from jobs import app, sync, extract
+from repository_api.jobs import app, sync, extract
 
 assert os.environ["TIFF_LAB"] == "isolated"
 db = redis.Redis(host="redis")

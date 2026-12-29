@@ -51,19 +51,19 @@ lab_worker() { docker compose exec -T worker python -m "bench.$@"; }
 lab_worker run init
 rid=$(docker compose exec -T redis redis-cli --raw get rid)
 lab_worker measure 100 batch
-node ui/scale.mjs "$rid" 100
+node tests/ui/scale.mjs "$rid" 100
 lab_worker run upload 100 1000
 lab_worker measure 1000 batch
-node ui/scale.mjs "$rid" 1000
+node tests/ui/scale.mjs "$rid" 1000
 lab_worker run upload 1000 2000
 lab_worker measure 2000 batch
-node ui/scale.mjs "$rid" 2000
+node tests/ui/scale.mjs "$rid" 2000
 lab_worker measure 2000 replay
 lab_worker measure 2000 edit
 lab_worker run upload 2000 5000
 lab_worker measure 5000 batch
 lab_worker failure
-node ui/scale.mjs "$rid" 5000
+node tests/ui/scale.mjs "$rid" 5000
 ```
 
 After saving outputs, remove only the disposable test project and its own volumes. The measured project was removed.

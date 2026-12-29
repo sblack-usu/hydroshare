@@ -12,7 +12,7 @@ import requests
 from botocore.config import Config
 from rasterio.transform import from_origin
 from bench.observe import db
-from settings import DATA
+from repository_api.settings import DATA
 
 assert os.environ["TIFF_LAB"] == "isolated"
 clock = time.monotonic

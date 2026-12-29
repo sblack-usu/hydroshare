@@ -48,4 +48,4 @@ hs_resource_landing/static
 /*.json
 
 /.env
-/ui/dist/
+/tests/ui/dist/

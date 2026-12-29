@@ -12,8 +12,8 @@ from bench.run import (
     wait,
     http,
 )
-from settings import META, DATA, CANONICAL
-from jobs import sync, extract, catalog, s3
+from repository_api.settings import META, DATA, CANONICAL
+from repository_api.jobs import sync, extract, catalog, s3
 
 rid = db.get("rid").decode()
 root = f"resources/{rid}/"
