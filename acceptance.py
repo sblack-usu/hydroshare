@@ -1,5 +1,6 @@
 """Exercise HTTP entry points, including a second user, live revocation, and anonymous access."""
 
+import os
 import base64
 import json
 import time
@@ -11,7 +12,7 @@ from uuid import uuid4
 env = dict(
     line.split("=", 1) for line in Path(".env").read_text().splitlines() if "=" in line
 )
-host = "http://127.0.0.1:19190"
+host = "http://127.0.0.1:" + os.getenv("REPO_PORT", "19190")
 
 
 def call(path, method="GET", data=None, user="alice", status=200, **headers):
@@ -71,6 +72,7 @@ def verify_contract(call):
 def run():
     verify_contract(call)
     config = call("/api/config")[0]
+    assert config["doiMode"] == "mock"
     scientific = "GeoTIFF" in config["types"]
     name = "Repository" + uuid4().hex
     rid = call("/api/resources", "POST", {"name": name}, status=202)[0]["id"]

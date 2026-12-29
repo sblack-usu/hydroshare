@@ -14,11 +14,20 @@ try {
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   const title = "Browser" + Date.now();
-  await page.goto("http://127.0.0.1:19190/");
+  await page.goto(`http://127.0.0.1:${process.env.REPO_PORT || 19190}/`);
+  assert.equal(
+    (
+      await (
+        await page.request.get(new URL("/api/config", page.url()).href)
+      ).json()
+    ).doiMode,
+    "mock",
+  );
   await click("Sign in");
   await page.getByLabel("New dataset title").fill(title);
   await click("Create");
   await page.getByLabel("Description").fill("Browser test");
+  await page.getByLabel("Creator").fill("Browser Author");
   await click("Save Changes");
   await page.getByText(/Saved\./).waitFor();
   await page.locator("input[type=file]").setInputFiles("test.tif");
@@ -31,6 +40,11 @@ try {
   await click("Close");
   await click("Apply");
   await page.getByText("Access updated.").waitFor();
+  await page.getByRole("combobox", { name: "Share with" }).press("Enter");
+  await page.getByRole("option", { name: "group", exact: true }).click();
+  await page.getByLabel("Group name or ID").fill("researchers");
+  await click("Apply");
+  await page.getByText(/Group [0-9]+ · View/).waitFor();
   page.on("dialog", (dialog) => dialog.accept());
   await click("Publish with mock DOI");
   await page

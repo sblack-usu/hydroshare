@@ -36,7 +36,12 @@ services:
     volumes: [atlas:/data/db, search:/data/mongot, config:/data/configdb]
   initialize:
     <<: *app
-    env_file: .env
+    environment:
+      <<: *common
+      STORE_KEY: ${STORE_KEY}
+      SIGN_KEY: ${SIGN_KEY}
+      ALICE: ${ALICE}
+      BOB: ${BOB}
     volumes:
       - ./runtime:/repo/runtime:ro
       - ./hs_access_control:/repo/hs_access_control:ro
@@ -61,7 +66,7 @@ services:
       STORE_KEY: ${STORE_KEY}
     command: python -m uvicorn gateway:app --host 0.0.0.0 --port 9000
     volumes: ["./runtime:/repo/runtime:ro","./hs_s3_proxy/api:/app/api:ro"]
-    ports: ["127.0.0.1:19191:9000"]
+    ports: ["127.0.0.1:${REPO_S3_PORT:-19191}:9000"]
     depends_on: [auth]
   worker:
     image: ${EXTRACT_IMAGE:-standalone-repository-worker}
@@ -81,8 +86,17 @@ services:
       redis: {condition: service_started}
   api:
     <<: *app
+    environment:
+      <<: *common
+      SIGN_KEY: ${SIGN_KEY}
+      DOI_MODE: ${DOI_MODE:-mock}
+      DATACITE_TEST_REPOSITORY: ${DATACITE_TEST_REPOSITORY:-}
+      DATACITE_TEST_PASSWORD: ${DATACITE_TEST_PASSWORD:-}
+      DATACITE_TEST_PREFIX: ${DATACITE_TEST_PREFIX:-}
+      DATACITE_TEST_PUBLISHER: ${DATACITE_TEST_PUBLISHER:-}
+      DATACITE_TEST_LANDING: ${DATACITE_TEST_LANDING:-}
     command: uvicorn web:app --host 0.0.0.0 --port 8000
-    ports: ["127.0.0.1:19190:8000"]
+    ports: ["127.0.0.1:${REPO_PORT:-19190}:8000"]
     depends_on: [proxy, worker]
 volumes:
   db:

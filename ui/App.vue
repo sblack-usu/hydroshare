@@ -18,11 +18,16 @@ const role = ref(""),
   error = ref(""),
   notice = ref(""),
   busy = ref(false),
+  targetKind = ref("user"),
   recipient = ref("bob"),
   level = ref("view");
 const url = ref(""),
   dialog = ref(false),
-  grants = ref([]);
+  grants = ref([]),
+  groupGrants = ref([]);
+const doiLabel = computed(() =>
+  config.value.doiMode === "test" ? "DataCite test DOI" : "mock DOI",
+);
 const science = computed(() => config.value.types.includes("GeoTIFF"));
 const root = computed(() => "/api/resources/" + id.value);
 const editable = computed(
@@ -82,10 +87,11 @@ async function refresh() {
   const res = await fetch(root.value + "/metadata");
   if (res.ok) doc.value = await res.json();
   else if (res.status !== 404) throw Error("Resource unavailable");
-  if (role.value === "owner")
-    grants.value = (
-      await get("/hsapi/resource/" + id.value + "/access/")
-    ).users;
+  if (role.value === "owner") {
+    const acl = await get("/hsapi/resource/" + id.value + "/access/");
+    grants.value = acl.users;
+    groupGrants.value = acl.groups;
+  }
 }
 async function openResource(rid) {
   id.value = "";
@@ -116,6 +122,7 @@ async function save() {
       .map((x) => x.trim())
       .filter(Boolean),
   };
+  if (!data.creator) delete data.creator;
   const res = await request(root.value + "/authored", "PUT", data, {
     "If-Match": etag.value,
   });
@@ -137,7 +144,9 @@ async function share() {
       id.value +
       "/share/" +
       level.value +
-      "/user/" +
+      "/" +
+      targetKind.value +
+      "/" +
       encodeURIComponent(recipient.value) +
       "/",
     "POST",
@@ -148,7 +157,9 @@ async function share() {
 async function publish() {
   if (
     !confirm(
-      "Freeze files and metadata and enable public access with a mock DOI?",
+      "Freeze files and metadata and enable public access with a " +
+        doiLabel.value +
+        "?",
     )
   )
     return;
@@ -277,6 +288,12 @@ onMounted(() =>
           v-model="form.name"
           :readonly="!editable"
         />
+        <v-text-field
+          label="Creator"
+          v-model="form.creator"
+          :readonly="!editable"
+          :maxlength="config.schema.properties.creator.maxLength"
+        />
         <v-textarea
           label="Description"
           :maxlength="config.schema.properties.description.maxLength"
@@ -337,20 +354,39 @@ onMounted(() =>
           <p v-for="g in grants" :key="g.id">
             User {{ g.user }} · {{ g.privilege }}
           </p>
+          <p v-for="g in groupGrants" :key="'group' + g.id">
+            Group {{ g.group }} · {{ g.privilege }}
+          </p>
           <form @submit.prevent="run(share)">
+            <v-select
+              label="Share with"
+              :items="['user', 'group']"
+              v-model="targetKind"
+              @update:model-value="
+                recipient = targetKind === 'user' ? 'bob' : 'researchers';
+                level = 'view';
+              "
+              hide-details
+            />
             <v-text-field
-              label="Local username"
+              :label="
+                targetKind === 'group' ? 'Group name or ID' : 'Local username'
+              "
               v-model="recipient"
               hide-details
             /><v-select
               label="Permission"
-              :items="['view', 'edit', 'owner', 'none']"
+              :items="
+                targetKind === 'group'
+                  ? ['view', 'edit', 'none']
+                  : ['view', 'edit', 'owner', 'none']
+              "
               v-model="level"
               hide-details
             /><v-btn type="submit">Apply</v-btn>
           </form>
           <v-btn v-if="editable && doc" color="primary" @click="run(publish)"
-            >Publish with mock DOI</v-btn
+            >Publish with {{ doiLabel }}</v-btn
           ></template
         >
       </section>

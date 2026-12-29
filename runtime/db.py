@@ -21,6 +21,7 @@ settings.configure(
 django.setup()
 from django.contrib.auth.models import User  # noqa: E402
 from hs_access_control.models import (  # noqa: E402
+    GroupResourcePrivilege as GroupGrant,
     BaseResource as Resource,
     PrivilegeCodes as PC,
     UserResourcePrivilege as Grant,
@@ -33,7 +34,21 @@ def signing_key(key):
 
 def privilege(user, resource):
     level = Grant.get_privilege(user=user, resource=resource) if user else PC.NONE
-    return min(level, PC.VIEW) if resource.published else level
+    if user and user.is_active and user.is_superuser:
+        return PC.OWNER
+    if user and level > PC.CHANGE:
+        group_level = (
+            GroupGrant.objects.filter(
+                resource=resource, group__gaccess__active=True, group__g2ugp__user=user
+            )
+            .order_by("privilege")
+            .values_list("privilege", flat=True)
+            .first()
+        )
+        level = min(level, group_level or PC.NONE)
+    if resource.published and level != PC.OWNER:
+        return PC.VIEW
+    return level
 
 
 __all__ = ["User", "Resource", "PC", "Grant", "signing_key", "privilege"]

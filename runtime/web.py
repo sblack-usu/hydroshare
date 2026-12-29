@@ -1,3 +1,5 @@
+import json
+import doi
 import re
 from typing import Literal
 import time
@@ -13,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient
 from db import Resource, Grant, PC, User, privilege, signing_key
 from django.db import transaction
+from django.contrib.auth.models import Group
+from hs_access_control.models import GroupResourcePrivilege as GroupGrant
 from settings import (
     DATA,
     META,
@@ -124,7 +128,12 @@ def storage(user, pk, key, body=None, match=None):
 
 @app.get("/api/config")
 def config():
-    return {"profile": PROFILE, "types": list(ENABLED), "schema": schema}
+    return {
+        "doiMode": doi.MODE,
+        "profile": PROFILE,
+        "types": list(ENABLED),
+        "schema": schema,
+    }
 
 
 @app.get("/signin")
@@ -246,21 +255,38 @@ class Entry(BaseModel):
     privilege: Literal["Owner", "Change", "View"]
 
 
+class GroupEntry(BaseModel):
+    id: int
+    group: int
+    grantor: int
+    resource: str
+    privilege: Literal["Change", "View"]
+
+
 class ACL(BaseModel):
     users: list[Entry]
-    groups: list
+    groups: list[GroupEntry]
 
 
 class Change(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    user_id: int | str
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "oneOf": [{"required": ["user_id"]}, {"required": ["group_id"]}]
+        },
+    )
+    user_id: int | str | None = None
+    group_id: int | str | None = None
     privilege: int = Field(
         ge=1, le=4, description="1 owner, 2 change, 3 view, 4 revoke"
     )
 
 
 ACL_ERRORS = {
-    400: {"description": "Unknown user, self change or unsupported group"},
+    400: {
+        "description": "Invalid target combination, group ownership or protected grant"
+    },
+    404: {"description": "Unknown user or group"},
     401: {"description": "Sign in with a local account"},
     403: {"description": "Insufficient resource privilege"},
 }
@@ -276,13 +302,24 @@ class EffectivePermission(BaseModel):
 
 @app.get(ACCESS, response_model=ACL, responses=ACL_ERRORS)
 def access(pk: str, user=Depends(member)):
-    """Owners see all user grants. Other readers see their own. Groups are unsupported."""
+    """Owners see all grants. Other readers see their direct grant and their groups."""
     resource = resource_for(pk, user)
     grants = Grant.objects.filter(resource=resource)
+    groups = GroupGrant.objects.filter(resource=resource)
     if privilege(user, resource) != PC.OWNER:
+        groups = groups.filter(group__g2ugp__user=user, group__gaccess__active=True)
         grants = grants.filter(user=user)
     return {
-        "groups": [],
+        "groups": [
+            dict(
+                id=g.pk,
+                group=g.group_id,
+                resource=pk,
+                grantor=g.grantor_id,
+                privilege=PC.NAMES[g.privilege],
+            )
+            for g in groups
+        ],
         "users": [
             dict(
                 id=g.pk,
@@ -296,44 +333,89 @@ def access(pk: str, user=Depends(member)):
     }
 
 
-@transaction.atomic
-def change(pk, user, target, level):
-    resource = resource_for(pk, user, PC.OWNER)
-    if str(target).isdigit() and len(str(target)) > 10:
-        raise HTTPException(400, "Invalid user ID")
-    recipient = (
-        User.objects.exclude(username="visitor")
-        .filter(
-            **({"pk": int(target)} if str(target).isdigit() else {"username": target})
-        )
-        .first()
-    )
-    if not recipient or recipient == user:
-        raise HTTPException(400, "Choose another local user")
-    grants = Grant.objects.filter(resource=resource, user=recipient)
-    if level == PC.NONE:
-        grants.delete()
+def principal(user_id, group_id):
+    if (user_id is None) == (group_id is None):
+        raise HTTPException(400, "Specify exactly one of user_id and group_id")
+    name = str(group_id if group_id is not None else user_id)
+    if not name.strip() or (name.isdecimal() and len(name) > 10):
+        raise HTTPException(400, "Invalid subject")
+    if group_id is not None:
+        groups = Group.objects.filter(gaccess__active=True)
+        target = groups.filter(name=name).first()
+        if not target and name.isdecimal():
+            target = groups.filter(pk=int(name)).first()
     else:
-        Grant.objects.update_or_create(
-            resource=resource,
-            user=recipient,
-            defaults=dict(grantor=user, privilege=level),
+        users = User.objects.filter(is_active=True).exclude(username="visitor")
+        if name.isdecimal():
+            target = users.filter(pk=int(name)).first()
+        else:
+            target = users.filter(username__iexact=name).first()
+            if not target:
+                matches = list(users.filter(email__iexact=name)[:2])
+                target = matches[0] if len(matches) == 1 else None
+    if not target:
+        raise HTTPException(404, "Local user or active group not found")
+    return target
+
+
+@transaction.atomic
+def change(pk, user, level, user_id=None, group_id=None, via_access=False):
+    resource = resource_for(pk, user, PC.CHANGE if via_access else PC.VIEW)
+    actor = privilege(user, resource)
+    target = principal(user_id, group_id)
+    if group_id is not None:
+        if level == PC.OWNER:
+            raise HTTPException(400, "Groups cannot own resources")
+        if level != PC.NONE and not (
+            user.is_superuser or target.g2ugp.filter(user=user).exists()
+        ):
+            raise HTTPException(403, "Join the group before sharing")
+        model = GroupGrant
+        lookup = {"group": target, "resource": resource}
+    else:
+        model = Grant
+        lookup = {"user": target, "resource": resource}
+    previous = model.get_privilege(**lookup)
+    if actor != PC.OWNER:
+        if (
+            resource.published
+            or (target == user and level < previous)
+            or actor > level
+            or (level >= previous and target != user)
+        ):
+            raise HTTPException(403, "Insufficient sharing privilege")
+        if level == PC.NONE and target != user:
+            raise HTTPException(403, "Only owners can revoke other grants")
+    if previous == PC.OWNER and level != PC.OWNER:
+        owners = Grant.objects.filter(resource=resource, privilege=PC.OWNER)
+        if owners.count() == 1 or owners.order_by("pk").first().user_id == target.pk:
+            raise HTTPException(400, "Cannot remove original or sole owner")
+    if level == PC.NONE:
+        if previous == PC.NONE:
+            raise HTTPException(400, "No explicit grant")
+        model.objects.filter(**lookup).delete()
+    elif previous != level:
+        model.objects.update_or_create(
+            **lookup, defaults={"grantor": user, "privilege": level}
         )
 
 
 @app.put(ACCESS, status_code=202, response_model=Success, responses=ACL_ERRORS)
 def grant(pk: str, body: Change, user=Depends(member)):
-    """Owner sets another local user's privilege by ID or username."""
-    change(pk, user, body.user_id, body.privilege)
+    """Set either user_id or group_id. Editors may grant up to edit. Groups cannot own."""
+    change(pk, user, body.privilege, body.user_id, body.group_id, via_access=True)
     return {"success": "Resource access privileges added."}
 
 
 @app.delete(ACCESS, status_code=202, response_model=Success, responses=ACL_ERRORS)
-def revoke(pk: str, user_id: str, request: Request, user=Depends(member)):
-    """Owner removes a local user's grant. Published resources remain readable."""
-    if "group_id" in request.query_params:
-        raise HTTPException(400, "Groups unsupported")
-    change(pk, user, user_id, PC.NONE)
+def revoke(
+    pk: str,
+    user_id: str | None = None,
+    group_id: str | None = None,
+    user=Depends(member),
+):
+    """Remove one explicit grant. Other grants and public reads remain effective."""
+    change(pk, user, PC.NONE, user_id, group_id, via_access=True)
     return {"success": "Resource access privileges removed."}
 
 
@@ -346,8 +428,21 @@ def share(
     user_id: str,
     user=Depends(member),
 ):
-    """Owner grants access by username or numeric ID. Use none to revoke."""
-    change(pk, user, user_id, PC.from_string(privilege))
+    """Share by username, email or ID. Readers may grant view. Use none to revoke."""
+    change(pk, user, PC.from_string(privilege), user_id=user_id)
+
+
+@app.post(
+    ROOT + "share/{privilege}/group/{group_id}/", status_code=204, responses=ACL_ERRORS
+)
+def share_group(
+    pk: str,
+    privilege: Literal["owner", "edit", "view", "none"],
+    group_id: str,
+    user=Depends(member),
+):
+    """Share by group name or ID. Members grant view or edit. Resource owners revoke."""
+    change(pk, user, PC.from_string(privilege), group_id=group_id)
 
 
 @app.get("/hsapi2/resource/{pk}/permission/json/", response_model=EffectivePermission)
@@ -358,19 +453,46 @@ def permission(pk: str, user=Depends(current)):
     return {"permission": ["", "owner", "edit", "view", "none"][level]}
 
 
-def register_mock_doi(pk):
-    """Local deterministic registration only. No resolver, provider or network calls."""
-    return "mock:10.0000/" + pk
-
-
-@app.post("/api/resources/{pk}/publish", status_code=202)
+@app.post(
+    "/api/resources/{pk}/publish",
+    status_code=202,
+    responses={
+        409: {
+            "description": "Publication pending or canonical record behind authored content"
+        },
+        502: {"description": "Deposit unconfirmed. Resource stays private and locked."},
+    },
+)
 def publish(pk: str, user=Depends(member)):
-    """Owner freezes content and enables public reads. Only a local mock DOI is issued."""
+    """Owner publishes once. Mock by default. Test mode requires a creator and test-only configuration."""
     resource = resource_for(pk, user, PC.OWNER)
-    storage(user, pk, CANONICAL)
-    resource.published = True
-    resource.doi = register_mock_doi(pk)
-    resource.save()
+    if not resource.published:
+        # Reserve the deposit before reading S3. The proxy denies new writes while pending.
+        if not Resource.objects.filter(pk=pk, published=False, doi="").update(
+            doi="pending"
+        ):
+            raise HTTPException(409, "Deposit pending reconciliation")
+        try:
+            doc = json.loads(storage(user, pk, CANONICAL).body)
+            authored = json.loads(storage(user, pk, AUTHORED).body)
+            if {k: doc[k] for k in schema["properties"] if k in doc} != authored:
+                raise HTTPException(409, "Wait for canonical metadata")
+        except Exception:
+            Resource.objects.filter(pk=pk, doi="pending").update(doi="")
+            raise
+        try:
+            identifier = doi.register(pk, doc)
+        except ValueError:
+            Resource.objects.filter(pk=pk, doi="pending").update(doi="")
+            raise HTTPException(422, "Check test settings and creator") from None
+        except doi.DepositError:
+            raise HTTPException(
+                502, "Deposit unconfirmed. Reconcile before retrying."
+            ) from None
+        Resource.objects.filter(pk=pk, doi="pending").update(
+            published=True, doi=identifier
+        )
+        resource.doi = identifier
     celery_app.send_task(
         "hs_event_s3.tasks.sync_discovery_collection", args=[pk], queue="s3_events"
     )

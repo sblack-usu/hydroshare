@@ -15,6 +15,7 @@ if PROFILE not in ("generic", "scientific"):
 class Metadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"\S", max_length=300)
+    creator: str = Field(default="", max_length=300, pattern=r"\S")
     description: str = Field(default="", max_length=8000)
     keywords: list[Annotated[str, Field(max_length=128)]] = Field(
         default_factory=list, max_length=50

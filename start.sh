@@ -10,9 +10,9 @@ fi
 (cd ui && npm ci --ignore-scripts && npm run build)
 docker compose up -d "$@"
 for attempt in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:19190/api/config >/dev/null 2>&1 &&
-     curl -fsS http://127.0.0.1:19191/health >/dev/null 2>&1; then
-    echo "Open http://127.0.0.1:19190/ and sign in as alice or bob with the password from .env"
+  if curl -fsS http://127.0.0.1:${REPO_PORT:-19190}/api/config >/dev/null 2>&1 &&
+     curl -fsS http://127.0.0.1:${REPO_S3_PORT:-19191}/health >/dev/null 2>&1; then
+    echo "Open http://127.0.0.1:${REPO_PORT:-19190}/ and sign in as alice or bob with the password from .env"
     exit 0
   fi
   sleep 1

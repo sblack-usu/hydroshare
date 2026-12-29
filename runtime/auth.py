@@ -54,6 +54,7 @@ def authorize(payload: dict):
             check["action"] == "s3:PutObject"
             and writable
             and not resource.published
+            and not resource.doi
             and level <= PC.CHANGE
         )
     return {"result": {"allow": allowed}}
@@ -62,4 +63,7 @@ def authorize(payload: dict):
 @app.get("/state/{rid}")
 def lifecycle(rid: str):
     resource = Resource.objects.get(pk=rid)
-    return {"published": resource.published, "doi": resource.doi}
+    return {
+        "published": resource.published,
+        "doi": resource.doi if resource.published else "",
+    }

@@ -1,4 +1,6 @@
-from db import User
+from db import User, PC
+from django.contrib.auth.models import Group
+from hs_access_control.models import GroupAccess, UserGroupPrivilege
 from django.core.management import call_command
 import os
 import json
@@ -44,3 +46,21 @@ for name in ("alice", "bob", "visitor"):
     if created:
         user.set_password(os.getenv(name.upper()) if name != "visitor" else None)
         user.save()
+
+# Seed memberships once. Restarts must not undo an ACL administrator's changes.
+for group_name, members in (
+    ("researchers", ("alice", "bob")),
+    ("alice-team", ("alice",)),
+    ("bob-team", ("bob",)),
+):
+    group, created = Group.objects.get_or_create(name=group_name)
+    if created:
+        GroupAccess.objects.create(group=group)
+        grantor = User.objects.get(username=members[0])
+        for name in members:
+            UserGroupPrivilege.objects.create(
+                user=User.objects.get(username=name),
+                group=group,
+                grantor=grantor,
+                privilege=PC.OWNER if name == members[0] else PC.VIEW,
+            )

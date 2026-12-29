@@ -1,5 +1,6 @@
 """Run with uv run --with boto3 scoped_test.py against the loopback deployment."""
 
+import os
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -19,6 +20,7 @@ def create():
     return call("/api/resources", "POST", {"name": "Scoped S3"}, status=202)[0]["id"]
 
 
+assert call("/api/config")[0]["doiMode"] == "mock"
 rid = create()
 other = create()
 access = "/hsapi/resource/" + rid + "/access/"
@@ -26,7 +28,7 @@ call(access, "PUT", {"user_id": "bob", "privilege": 2}, status=202)
 keys = call("/api/resources/" + rid + "/credentials", "POST", user="bob")[0]
 client = boto3.client(
     "s3",
-    endpoint_url="http://127.0.0.1:19191",
+    endpoint_url="http://127.0.0.1:" + os.getenv("REPO_S3_PORT", "19191"),
     region_name="us-east-1",
     **keys,
     config=Config(
@@ -68,4 +70,19 @@ call(access + "?user_id=bob", "DELETE", status=202)
 denied(lambda: client.get_object(Bucket="repo-data", Key=key))
 print(
     "PASS direct signed PUT, extraction, resource scope, reserved keys, validation and live revocation"
+)
+
+call(access, "PUT", {"group_id": "researchers", "privilege": 2}, status=202)
+assert client.get_object(Bucket="repo-data", Key=key)["Body"].read() == b"example"
+call(access + "?group_id=researchers", "DELETE", status=202)
+denied(lambda: client.get_object(Bucket="repo-data", Key=key))
+call(access, "PUT", {"group_id": "researchers", "privilege": 2}, status=202)
+call("/api/resources/" + rid + "/publish", "POST", status=202)
+denied(
+    lambda: client.put_object(
+        Bucket="repo-data", Key=key + "2", Body=b"late", IfNoneMatch="*"
+    )
+)
+print(
+    "PASS previously issued S3 key follows group grant, revocation and publication freeze"
 )
