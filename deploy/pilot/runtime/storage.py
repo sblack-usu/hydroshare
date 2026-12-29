@@ -80,9 +80,11 @@ def routes(owner, db):
                 return Response(status_code=202, headers={"ETag": result["ETag"]})
             result = await run_in_threadpool(s3.get_object, **target)
             with result["Body"] as stream:
-                if result["ContentLength"] > 10485760:
+                if result.get("ContentLength", 0) > 10485760:
                     raise HTTPException(413)
-                body = await run_in_threadpool(stream.read)
+                body = await run_in_threadpool(stream.read, 10485761)
+                if len(body) > 10485760:
+                    raise HTTPException(413)
             return Response(
                 body,
                 media_type="application/json" if authored else "application/octet-stream",

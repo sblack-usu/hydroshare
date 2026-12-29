@@ -4,14 +4,14 @@ import hashlib
 import re
 from fastapi import Response
 import json
-from jsonschema import Draft7Validator
+import fastjsonschema
 from schema import schema
 from settings import configure, META
 
 configure(remote=True)
 from api.main import app  # noqa: E402 - proxy consumes S3_ZONE_CONFIG on import
 
-validator = Draft7Validator(schema)
+validate = fastjsonschema.compile(schema, use_default=False)
 
 
 def error(status, code):
@@ -52,8 +52,7 @@ async def restrict(request, call_next):
             try:
                 value = json.loads(body.decode("utf8"))
                 json.dumps(value, allow_nan=False)
-                if not validator.is_valid(value):
-                    return error(400, "InvalidArgument")
-            except (ValueError, RecursionError):
+                validate(value)
+            except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
                 return error(400, "InvalidArgument")
     return await call_next(request)
