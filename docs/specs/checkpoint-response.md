@@ -2,7 +2,7 @@
 
 **Recommendation for Scott and Callie:** fund a time-limited, colleague-accessible cost trial of one fresh repository. The local proof supports that step. It does not establish affordable operation, production readiness or an upgrade path for existing deployments.
 
-This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. After Scott and Callie’s discussion the question is how cheaply an independent instance can operate. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
+This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and which capabilities justify maintaining it. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
 | Objective | Evidence and next decision |
 | --- | --- |
@@ -12,4 +12,15 @@ This revision supersedes the [earlier response](https://github.com/sblack-usu/hy
 
 **Remaining effort:** provisionally **4–7 engineering days** after approval, plus a seven-day observation window and billing lag. [Acceptance and breakdown](architecture-checkpoint-assessment.md) separate the trial from hardening. Only approve a dedicated sandbox, region, named reviewers, spending envelope and shutdown date. No beta, federation, multi-tenancy, migration or real DOI registration.
 
-**Decision gate:** retain HydroShare if reviewers can demonstrate valuable resource-scoped S3 workflows and configurable scientific behavior at a sustainable operating and maintenance cost. Otherwise compare a community-supported repository such as [Zenodo](https://about.zenodo.org/) on those same workflows, preservation, service constraints and staffing. No replacement decision has been made.
+## What would justify keeping HydroShare?
+
+Evaluate **A, permission-aware access delegation through standard S3 clients**, and **B, configurable scientific extraction, metadata and display**, independently. For each, ask colleagues to test a real workflow, describe the benefit over their current approach and weigh it against operating and maintenance costs. The profiles demonstrate technical feasibility. Reviewer feedback will establish whether either capability is worth keeping.
+
+| Value demonstrated | Direction |
+| --- | --- |
+| A only | Scoped S3 access alone can justify a lightweight generic HydroShare repository with scientific processing disabled. |
+| B only | Compare HydroShare’s scientific workflows with community platforms and their extension ecosystems before choosing where to maintain them. |
+| Both | Retain both profiles if the combined benefit justifies the full cost. |
+| Neither | Prioritize evaluating and adopting an existing repository service such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) over maintaining custom software solely for standard repository functions. |
+
+[Evidence to collect](architecture-checkpoint-assessment.md#independent-decision-gates) includes a local S3 client exercise because the minimum cloud trial keeps the proxy internal. An untested use case remains open. No platform decision has been made.

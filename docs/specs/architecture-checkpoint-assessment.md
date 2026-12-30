@@ -21,6 +21,15 @@ Earlier isolated 5,000-file prototype runs, one resource per profile. [Measureme
 
 The split deferred file detail, used a coalesced batch and excluded Atlas write time from the new initial merge. Readiness and history counts differ. Initial builds remained expensive. Full export, retained revisions and changing the search filename array still scale with inventory size.
 
+## Independent decision gates
+
+Use the two profiles to test separate hypotheses. For each, record a recurring use case, the user’s current alternative, observed task completion and errors, reviewer feedback and expected frequency. Compare measured operating costs with estimated ongoing support, security and upgrade effort. Mark missing evidence as unresolved. Proposed features do not count as benefits.
+
+- **A · Permission-aware S3 delegation.** In the generic profile, ask a colleague to use a standard S3 client with short-lived credentials to read and write one shared resource. Verify denial outside the resource and after revocation with the same credentials. Compare the steps and support burden with their existing file workflow. Run this exercise locally using the [scoped client test](../../tests/integration/scoped_test.py). The [minimum cloud trial](../../infra/checkpoint/README.md) exercises browser and API access only. It cannot establish remote S3 usability or the cost of securing a remote endpoint.
+- **B · Configurable scientific content types.** Ask a researcher to interpret the same GeoTIFF in each profile. Check whether automatic extraction, editable band metadata, source attribution and map display improve interpretation or reduce manual entry. Record corrections, processing delays and the effort to maintain extractors, schemas and views. GeoTIFF is the tested example. Other formats need separate evidence.
+
+Apply the [four outcomes](checkpoint-response.md#what-would-justify-keeping-hydroshare) after review. **A alone** can sustain generic HydroShare. **B alone** calls for comparing scientific extensions and their maintenance across community platforms. **Both** support retaining both profiles if affordable. **Neither** warrants a serious adoption assessment of [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/) before funding a custom generic repository. Check actual workflow fit, preservation requirements and staffing before choosing.
+
 ## Remaining trial work
 
 Planning ranges for one engineer from the tested local proof. No measured delivery commitment. Local code, IaC preparation, two profiles and database experiments are already complete.
