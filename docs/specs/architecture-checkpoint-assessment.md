@@ -2,6 +2,16 @@
 
 [Decision brief](checkpoint-response.md) · [Earlier assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) · [Trial infrastructure](../../infra/checkpoint/README.md)
 
+## Progress against refactor objectives
+
+[Issue #6650](https://github.com/hydroshare/hydroshare/issues/6650) asks about lighter configurations, representative costs and obstacles to the three objectives. The proof supports a fresh, lighter instance for evaluation. Tiered protection remains the least resolved design objective. The development cost comparison lacks current billing evidence. Neither gap blocks a disposable trial.
+
+**(a) Isolate hydrology-specific code.** The standalone branch removed the descriptive metadata ORM and legacy content-type modules. Generic and scientific profiles use the same core. The [profile catalog](../../repository_api/settings.py) controls GeoTIFF processing and presentation, while the [shared worker](../../repository_api/worker.Dockerfile) still installs rasterio and pyproj. The counts below establish a smaller codebase. To demonstrate full isolation, build and test a generic image without those dependencies and compare image size, startup time and ongoing support effort.
+
+**(b) Reduce or eliminate the development-mode architecture cost penalty.** The [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) records HydroShare 4.0 moving Django, S3 authorization and Celery from GKE to Cloud Run and retiring dedicated application clusters. It reports GCP spending falling from about $11,000 to $8,000 per month by December 2025 and separately cites about $36,000 per year from iRODS retirement. Do not add those historical figures or infer a current ratio. Recalculate the original nearly 3× comparison using development-mode spend divided by the cost of one production instance for the same period. Document included environments, shared charges, workload, storage and protection levels. The [standalone model](../../infra/checkpoint/COST.md) instead prices one Cloud Run entry point and an always-on VM. Only the entry point scales to zero.
+
+**(c) Design tiered redundancy policies.** The earlier assessment describes direct GCS storage and Autoclass. Moving infrequently read objects to cheaper storage changes retrieval economics. It establishes no independent backup. Use archive-only findings to propose independently recoverable copies for published data, agreed recovery windows for dormant private data and explicit expiry for disposable scratch space. For each tier, define acceptable data loss, recovery time, copy locations and retention. Test loss and restore, verify checksums and permissions, and measure storage and retrieval costs before promising protection. The trial keeps MinIO and metadata generations on one zonal disk. This separate protection work falls outside the 4–7 day estimate.
+
 ## Demonstrated locally
 
 - A fresh instance owns its identities. Django retains six application tables for resource identity, lifecycle, user and group privileges, group settings and membership requests, plus eight framework tables. The reduced BaseResource combines only selected upstream BaseResource and ResourceAccess fields. The [database proof](../standalone/COMPATIBILITY.md) establishes the limits of reuse.

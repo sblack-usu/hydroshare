@@ -4,11 +4,17 @@
 
 This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and which capabilities justify maintaining it. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
-| Objective | Evidence and next decision |
+## Progress against refactor objectives
+
+[The original checkpoint (#6650)](https://github.com/hydroshare/hydroshare/issues/6650) asks whether lighter configurations are viable. **The standalone proof is on track for a limited trial.** Both profiles support local access control, scoped S3 operations, metadata editing, sharing, search and mock publication. The largest unresolved design question is how much protection each data tier needs and what it costs.
+
+| Original objective | Progress and remaining evidence |
 | --- | --- |
-| Separate scientific behavior | One codebase supports a generic archive by default and GeoTIFF extraction, display and facets by configuration. The generic image still contains raster libraries. Local identities, ACLs, scoped S3 access, metadata editing, sharing, search and mock publication work in the standalone proof. |
-| Reduce idle cost | Test one Cloud Run entry point and a small always-on host for state and background work. [Illustrative estimates](../../infra/checkpoint/COST.md) are about **$62/month low** and **$252/month higher** in Iowa. Compare with the discussion targets of under $100 and around $300 using actual billing. No deployment or bill yet. |
-| Differentiate protection | Independent metadata generations allow recovery tests. The minimum trial has one zonal data disk. Neither temperature tiers nor historical revisions provide a second copy. Use disposable data until backup and restore are proven. |
+| (a) Isolate hydrology-specific code | **Partial.** The simplified application at e1024688f has 92 Python files, down from 940 on develop. Configuration switches GeoTIFF extraction, display and facets on or off. The generic worker still ships raster libraries. |
+| (b) Reduce or eliminate the development-mode architecture cost penalty | **Current penalty unmeasured.** HydroShare 4.0 retired dedicated application clusters in favor of Cloud Run. The original estimate was nearly 3× the cost of one production instance. Comparable current bills are needed to measure the remaining penalty. |
+| (c) Match data redundancy to data value | **Policy and recovery tests outstanding.** Existing GCS storage classes help manage cost. Published records, dormant private data and scratch files still need explicit copy, retention and recovery policies. The trial has one zonal data disk. Use disposable data only. |
+
+**Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$62/month low** and **$252/month higher** in Iowa. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
 
 **Remaining effort:** provisionally **4–7 engineering days** after approval, plus a seven-day observation window and billing lag. [Acceptance and breakdown](architecture-checkpoint-assessment.md) separate the trial from hardening. Only approve a dedicated sandbox, region, named reviewers, spending envelope and shutdown date. No beta, federation, multi-tenancy, migration or real DOI registration.
 
