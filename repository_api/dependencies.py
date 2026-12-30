@@ -1,3 +1,4 @@
+import os
 import hashlib
 import re
 import time
@@ -5,7 +6,7 @@ import time
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Response, Request
 from fastapi.security import HTTPBasic
 
 from repository_api.db import PC, lookup, local_user, privilege, signing_key
@@ -19,7 +20,11 @@ from repository_api.settings import (
 )
 
 
-def current(credentials=Depends(HTTPBasic(auto_error=False))):
+def current(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
+    if os.getenv("KC_SECRET"):
+        from repository_api.routers.oidc import session_user
+
+        return session_user(request)
     if not credentials:
         return local_user("visitor")
     from django.contrib.auth.hashers import check_password

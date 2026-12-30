@@ -1,0 +1,67 @@
+{
+  "realm": "river",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "verifyEmail": true,
+  "editUsernameAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(14)",
+  "smtpServer": {
+    "host": "mail",
+    "port": "1025",
+    "from": "identity@river.example",
+    "auth": "false",
+    "ssl": "false",
+    "starttls": "false"
+  },
+  "roles": { "realm": [{ "name": "hydroshare-imported" }] },
+  "clients": [
+    {
+      "clientId": "repository",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "secret": "${KC_SECRET}",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:19680/api/oidc/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:19680/"
+      },
+      "protocolMappers": [
+        {
+          "name": "legacy-role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    }
+  ],
+  "components": {
+    "org.keycloak.storage.UserStorageProvider": [
+      {
+        "name": "HydroShare",
+        "providerId": "User migration using a REST client",
+        "config": {
+          "enabled": ["true"],
+          "priority": ["0"],
+          "URI": ["http://auth:8001/userKeycloak"],
+          "API_TOKEN_ENABLED": ["true"],
+          "API_TOKEN": ["${KC_LINK}"],
+          "MIGRATE_UNMAPPED_ROLES": ["true"]
+        }
+      }
+    ]
+  }
+}

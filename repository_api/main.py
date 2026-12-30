@@ -1,5 +1,6 @@
 """Standalone FastAPI application and UI entry point."""
 
+import os
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -18,6 +19,10 @@ from repository_api.routers import (
 
 app = FastAPI(title="HydroShare standalone repository", docs_url=None, redoc_url=None)
 contracts.install(app)
+if os.getenv("KC_SECRET"):
+    from repository_api.routers.oidc import router
+
+    app.include_router(router)
 
 
 @app.middleware("http")

@@ -1,5 +1,7 @@
 # Standalone HydroShare repository
 
+[Isolated local Keycloak experiment](infra/keycloak/README.md)
+
 [Current architecture checkpoint](docs/specs/checkpoint-response.md) · [Evidence and remaining work](docs/specs/architecture-checkpoint-assessment.md) · [Minimum cloud trial](infra/checkpoint/README.md) · [Native PostgreSQL setup and proof](docs/standalone/COMPATIBILITY.md)
 
 This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](docs/standalone/STANDALONE.md). See the [endpoint inventory and consolidation decisions](docs/standalone/API.md). Other inherited historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.

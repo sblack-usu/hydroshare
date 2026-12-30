@@ -1,3 +1,4 @@
+import os
 from repository_api.models.files import is_sidecar, is_detail
 from repository_api.models.files import trace_key, split_key
 from datetime import datetime, timezone
@@ -114,3 +115,9 @@ def lifecycle(rid: str):
         "published": resource.published,
         "doi": resource.doi if resource.published else "",
     }
+
+
+if os.environ.get("KC_LINK"):
+    from repository_api.routers.legacy_identity import router as identities
+
+    app.include_router(identities)

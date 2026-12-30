@@ -1230,6 +1230,7 @@ function renameFileOrFolder(item:any,path:string){
 const accessRequired = ref(false)
 const signedOut = ref(false)
 async function signIn() {
+  if ((await (await fetch("/api/session")).json()).oidc) return location.assign("/api/oidc/login?next="+encodeURIComponent(location.pathname))
   if ((await fetch("/api/session?require=true")).ok) location.reload()
 }
 async function loadRecord(){

@@ -8,6 +8,9 @@
         <router-link to="/collaborate/">Collaborate</router-link>
         <v-btn v-if="!signedIn" variant="text" @click="login">Sign in</v-btn>
         <v-btn v-else variant="text" @click="creating=true">Create resource</v-btn>
+        <form v-if="oidc && signedIn" method="post" action="/api/oidc/logout">
+          <v-btn type="submit" variant="text">Sign out</v-btn>
+        </form>
         <v-dialog v-model="creating" max-width="520"><v-card title="Create a resource"><v-card-text>
         <form @submit.prevent="createResource"><v-text-field label="Resource title" v-model="title" required/>
         <v-btn type="submit" color="primary" :disabled="!title.trim()||busy">Create</v-btn>
@@ -44,12 +47,14 @@ import { CzNotifications } from "@cznethub/cznet-vue-core";
 })
 class App extends Vue {
   localZones = import.meta.env.VITE_LOCAL_ZONES === "1";
+  oidc=false;
   signedIn = false;
   creating=false;
   title="";
   busy=false;
   error="";
   async login(){
+    if(this.oidc){location.assign("/api/oidc/login?next="+encodeURIComponent(location.pathname));return}
     if((await fetch("/api/session?require=true")).ok) location.reload()
   }
   async createResource(){
@@ -66,7 +71,7 @@ class App extends Vue {
   async created() {
     if(typeof document==="undefined") return;
     document.documentElement.classList.add("pilot");
-    this.signedIn=(await (await fetch("/api/session")).json()).signedIn;
+    const session=await (await fetch("/api/session")).json(); this.oidc=session.oidc; this.signedIn=session.signedIn;
     if(/^#[a-f0-9]{32}$/.test(location.hash)) this.$router.replace("/resource-v2/"+location.hash.slice(1))
   }
 }

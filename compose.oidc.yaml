@@ -1,0 +1,42 @@
+services:
+  postgres:
+    environment:
+      KC_DATABASE_PASSWORD: ${KC_DATABASE_PASSWORD:?}
+    volumes:
+      - ./infra/keycloak/20-identity.sql:/docker-entrypoint-initdb.d/20-identity.sql:ro
+  mail:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:19684:8025"]
+  keycloak:
+    image: hs-local-identity
+    command: ["start-dev","--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/identity
+      KC_DB_USERNAME: identity
+      KC_DB_PASSWORD: ${KC_DATABASE_PASSWORD:?}
+      KC_BOOTSTRAP_ADMIN_USERNAME: localadmin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?}
+      KC_HOSTNAME: http://localhost:19683/auth
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_LINK: ${KC_LINK:?}
+      KC_SECRET: ${KC_SECRET:?}
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+    volumes:
+      - ./infra/keycloak/realm.json:/opt/keycloak/data/import/river-realm.json:ro
+    ports: ["127.0.0.1:19683:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mail: {condition: service_started}
+  initialize:
+    environment:
+      NATIVE_EXISTING: "1"
+  auth:
+    environment:
+      KC_LINK: ${KC_LINK:?}
+    command: uvicorn repository_api.auth:app --host 0.0.0.0 --port 8001 --no-access-log
+  api:
+    environment:
+      KC_SECRET: ${KC_SECRET:?}
+    command: uvicorn repository_api.main:app --host 0.0.0.0 --port 8000 --no-access-log
+    ports: !override ["127.0.0.1:19680:8000"]

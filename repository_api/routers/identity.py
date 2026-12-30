@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, Depends, HTTPException
 
 from repository_api import doi
@@ -36,6 +37,17 @@ def config():
 @router.get("/api/session")
 def session(require: bool = False, user=Depends(current)):
     """Return the local session. Set require=true for a Basic authentication challenge."""
+    if os.getenv("KC_SECRET"):
+        if user.username == "visitor":
+            if require:
+                raise HTTPException(401, "Sign in through Keycloak")
+            return {"signedIn": False, "oidc": True}
+        return {
+            "signedIn": True,
+            "username": user.username,
+            "id": user.pk,
+            "oidc": True,
+        }
     if user.username == "visitor":
         if require:
             raise HTTPException(401, "Sign in", headers={"WWW-Authenticate": "Basic"})
