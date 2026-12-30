@@ -9,8 +9,8 @@
 | Original objective | Progress and remaining evidence |
 | --- | --- |
 | (a) Isolate hydrology-specific code | **Partial.** The simplified application at e1024688f has 92 Python files, down from 940 on develop. Configuration switches GeoTIFF extraction, display and facets on or off. The generic worker still ships raster libraries. |
-| (b) Reduce or eliminate the development-mode architecture cost penalty | **Current penalty unmeasured.** HydroShare 4.0 retired dedicated application clusters in favor of Cloud Run. The original estimate was nearly 3× the cost of one production instance. Comparable current bills are needed to measure the remaining penalty. |
-| (c) Match data redundancy to data value | **Policy and recovery tests outstanding.** Existing GCS storage classes help manage cost. Published records, dormant private data and scratch files still need explicit copy, retention and recovery policies. The trial has one zonal data disk. Use disposable data only. |
+| (b) Reduce the development-mode architecture cost penalty | HydroShare 4.0 moved Django, the S3 authorization proxy and Celery to Cloud Run for usage-based scaling. Dedicated GKE application clusters, MinIO and Redpanda were retired. Historical savings are documented. The current development-to-production cost ratio remains unmeasured. |
+| (c) Tiered data protection | GCS bucket lifecycle policies and Autoclass support storage tiering through Archive. Use the archive-only proof to inform retention, backup and redundancy by data value. Recovery guarantees still need validation. |
 
 **Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$62/month low** and **$252/month higher** in Iowa. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
 
