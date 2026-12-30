@@ -53,6 +53,13 @@ keys=[cfg['SIGN_KEY'],cfg['STORE_KEY']]
 if keys[0]==keys[1] or not all(re.fullmatch('[0-9a-f]{48}',k) for k in keys):
     raise RuntimeError('Use distinct random 24-byte hex keys')
 Path('config.env').write_text('SIGN_KEY='+keys[0]+'\nSTORE_KEY='+keys[1]+'\nBOB=disabled\n')
+# Keep the three fictional users active only on the populated scientific trial.
+demo_file=Path('/srv/checkpoint/riverlab/accounts.json')
+if demo_file.exists() and '${profile}' == 'scientific':
+    demo=json.loads(demo_file.read_text())
+    if set(demo) != {'demo_fern','demo_brook','demo_sage'} or set(demo).intersection(cfg['users']):
+        raise RuntimeError('Unexpected trial account collision')
+    cfg['users'].update(demo)
 Path('users.json').write_text(json.dumps(cfg['users']))
 PY
 dest=/opt/hs-${sha}
