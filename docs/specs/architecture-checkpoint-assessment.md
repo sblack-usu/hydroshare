@@ -35,10 +35,7 @@ The split deferred file detail, used a coalesced batch and excluded Atlas write 
 
 ## Evaluating repository approaches
 
-Colleagues can try both workflows and weigh the added benefits against the cost of running and maintaining each capability. Use a generic repository such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) as a baseline.
-
-- **Delegated S3 access.** Does granting access to one resource through a standard S3 client simplify collaboration? Try reading and writing files, then revoke access. The [local boto3 test](../../tests/integration/scoped_test.py) verified signed transfers, resource scope, direct and group revocation and publication freeze. [Remote validation](#remote-s3-client-validation) remains pending.
-- **Configurable scientific content types.** Does enabling GeoTIFF support make data easier to find and interpret? Find the same file in both profiles and compare the discovery filters, automatic metadata extraction, editable band metadata, source attribution and map display. Record manual corrections and processing time.
+HydroShare has two distinguishing capabilities. It delegates access through standard S3 clients according to resource permissions, and it supports configurable scientific content types for metadata extraction, editing, display and discovery. Evaluate the value of each capability relative to a generic repository. If neither adds meaningful value, evaluate a community-supported alternative such as [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/).
 
 ### Remote S3 client validation
 

@@ -18,9 +18,6 @@
 
 ## Evaluating repository approaches
 
-Colleagues can try both workflows and weigh the added benefits against the cost of running and maintaining each capability. Use a generic repository such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) as a baseline.
-
-- **Delegated S3 access.** How much easier is it to share files through standard S3 clients while enforcing resource permissions?
-- **Configurable scientific content types.** How do automatic metadata extraction, editing, display and discovery help researchers find and interpret data?
+HydroShare has two distinguishing capabilities. It delegates access through standard S3 clients according to resource permissions, and it supports configurable scientific content types for metadata extraction, editing, display and discovery. Evaluate the value of each capability relative to a generic repository. If neither adds meaningful value, evaluate a community-supported alternative such as [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/).
 
 The proposed S3-compatible HTTPS endpoint would let standard remote clients use the standalone application’s own authorization. [Local tests](../../tests/integration/scoped_test.py) cover scoped access and revocation. Deployment and [remote testing](architecture-checkpoint-assessment.md#remote-s3-client-validation) with boto3, s3fs and the AWS CLI remain pending. No platform decision has been made.
