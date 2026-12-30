@@ -1,6 +1,10 @@
 # 3.1.3 Architecture checkpoint · independent repository
 
-**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Keep the single VM and both Cloud Run gateways. The pilot now uses [GCS for files and metadata](../../infra/checkpoint/VM-GCS.md). Production savings, resilience and upgrade compatibility remain open.
+**Recommendation.** Proceed with a time-limited evaluation of a standalone repository.
+
+The repository is an independent deployment built from existing HydroShare components. Keycloak handles sign-in. HydroShare’s S3 proxy checks resource permissions, and a thin API documented with OpenAPI serves the schema-driven Vue resource page and file browser. File changes trigger extraction and metadata updates for Atlas Discover.
+
+**What changed.** From develop `4d2ac28c4` to pilot `5b39df8c3`, tracked Python files fell from **940 to 324**, with **140,115 fewer lines** including tests and the generated SDK. The default local Compose stack went from **13 to 7 long-running services**, plus a one-time initializer in the pilot. The [comparison](architecture-checkpoint-assessment.md#code-and-service-counts) separates local services from the deployed pilot.
 
 ## Progress against refactor objectives
 
@@ -8,11 +12,11 @@
 
 | Original objective | Progress and remaining evidence |
 | --- | --- |
-| (a) Isolate hydrology-specific code | **Partial.** The simplified application at e1024688f has 92 Python files, down from 940 on develop. Configuration switches GeoTIFF extraction, display and facets on or off. The generic worker still ships raster libraries. |
+| (a) Isolate hydrology-specific code | **Partial.** Configuration switches GeoTIFF extraction, display and facets on or off. The generic worker still ships raster libraries. |
 | (b) Reduce the development-mode architecture cost penalty | HydroShare 4.0 moved Django, the S3 authorization proxy and Celery to Cloud Run for usage-based scaling. Dedicated GKE application clusters, MinIO and Redpanda were retired. Historical savings are documented. The current development-to-production cost ratio remains unmeasured. |
 | (c) Tiered data protection | GCS bucket lifecycle policies and Autoclass support storage tiering through Archive. Use the archive-only proof to inform retention, backup and redundancy by data value. Recovery policies may need reevaluation. |
 
-**Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$60/month low** and **$251/month higher** for a fresh Iowa VM with GCS. The existing pilot retains $4/month of additional disk capacity. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
+**Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$60/month low** and **$251/month higher** for a fresh Iowa VM with GCS. The [deployed pilot](../../infra/checkpoint/VM-GCS.md) retains $4/month of additional disk capacity. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
 
 ## Evaluating repository approaches
 
