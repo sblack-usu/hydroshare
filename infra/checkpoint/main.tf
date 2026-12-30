@@ -53,7 +53,17 @@ resource "google_storage_bucket" "code" {
   public_access_prevention    = "enforced"
   labels                      = local.labels
 }
-resource "google_storage_bucket_object" "release" {
+resource "google_storage_bucket_object" "previous" {
+  count  = fileexists("${path.module}/previous.tgz") ? 1 : 0
+  name   = "${filesha256("${path.module}/previous.tgz")}.tgz"
+  bucket = google_storage_bucket.code.name
+  source = "${path.module}/previous.tgz"
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [source]
+  }
+}
+resource "google_storage_bucket_object" "current" {
   name   = "${local.sha}.tgz"
   bucket = google_storage_bucket.code.name
   source = local.release
@@ -165,9 +175,15 @@ resource "google_compute_instance" "state" {
     secret  = var.secret_id
     version = var.secret_version
     bucket  = google_storage_bucket.code.name
-    object  = google_storage_bucket_object.release.name
+    object  = google_storage_bucket_object.current.name
     sha     = local.sha
   })
   depends_on = [google_storage_bucket_iam_member.reader, google_secret_manager_secret_iam_member.configuration]
 }
 output "review_url" { value = google_cloud_run_v2_service.web.uri }
+
+# Preserve the first, pre-Keycloak artifact for this trial's rollback. No VM replacement.
+moved {
+  from = google_storage_bucket_object.release
+  to   = google_storage_bucket_object.previous[0]
+}

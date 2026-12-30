@@ -2,6 +2,7 @@
 
 import os
 import secrets
+from uuid import NAMESPACE_URL, uuid5
 from django.contrib.auth.hashers import check_password
 from django.db.models import Q
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -28,20 +29,25 @@ def eligible(u):
         and not u.is_staff
         and not u.is_superuser
         and u.has_usable_password()
-        and bool(u.email)
     )
+
+
+def legacy_subject(user):
+    # The provider accepts an explicit external id. Bind it to the retained account.
+    return str(uuid5(NAMESPACE_URL, f"urn:river:legacy:{user.pk}:{user.username}"))
 
 
 @router.get("/userKeycloak/{key}")
 def details(key: str, request: Request):
     u = find(key, request)
     return dict(
+        id=legacy_subject(u),
         username=u.username,
-        email=u.email or None,
-        firstName=u.first_name,
-        lastName=u.last_name,
+        email=u.email or f"legacy-{u.pk}@river.invalid",
+        firstName=u.first_name or u.username,
+        lastName=u.last_name or "Pilot",
         enabled=eligible(u),
-        emailVerified=eligible(u),
+        emailVerified=False,
         attributes={},
         roles=["hydroshare-imported"],
     )

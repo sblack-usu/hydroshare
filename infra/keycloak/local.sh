@@ -22,6 +22,11 @@ case "${1:-start}" in
     docker compose build worker proxy
     (cd discovery-atlas/frontend && npm ci --legacy-peer-deps --ignore-scripts && VITE_APP_NAME=HydroShare VITE_LOCAL_ZONES=1 VITE_APP_BASE=/ VITE_APP_API_URL=/api/discover npm run build)
     docker compose up -d --no-build
+    for i in $(seq 1 90); do
+      if curl -fs http://127.0.0.1:19683/auth/realms/river >/dev/null; then break; fi
+      sleep 2
+    done
+    python3 infra/keycloak/policy.py
     ;;
   stop) docker compose down ;;
   test)

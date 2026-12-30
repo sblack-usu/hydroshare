@@ -193,10 +193,19 @@ try {
     "PASS case-insensitive registration collision and reserved email",
   );
   await signup(name, email, pw);
-  assert.equal((await session()).signedIn, false);
-  await verifyEmail();
+  if (process.env.REQUIRE_VERIFIED_EMAIL === "true") {
+    assert.equal((await session()).signedIn, false);
+    await verifyEmail();
+  }
+  assert.equal((await session()).username, name);
+  await logout();
+  await signin(name, pw);
+  assert.equal((await session()).username, name);
   console.log(
-    "PASS registration, unverified rejection and local email confirmation",
+    "PASS signup and repeat login",
+    process.env.REQUIRE_VERIFIED_EMAIL === "true"
+      ? "verified"
+      : "without verification",
   );
   const { id, rid } = await grants();
   await logout();

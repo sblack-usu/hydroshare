@@ -1,0 +1,57 @@
+# Upgrade the sign-in layer independently of existing repository storage.
+services:
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: ${KC_DATABASE_PASSWORD:?}
+    volumes: [identity:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U identity -d identity -h 127.0.0.1"]
+      interval: 3s
+      retries: 30
+    restart: unless-stopped
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start","--import-realm","--http-enabled=true","--proxy-headers=xforwarded"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://identity-db:5432/identity
+      KC_DB_USERNAME: identity
+      KC_DB_PASSWORD: ${KC_DATABASE_PASSWORD:?}
+      KC_HOSTNAME: ${CHECKPOINT_ORIGIN:?}/auth
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_LINK: ${KC_LINK:?}
+      KC_SECRET: ${KC_SECRET:?}
+      JAVA_OPTS_KC_HEAP: "-Xms96m -Xmx512m"
+      JAVA_OPTS_APPEND: "-XX:ActiveProcessorCount=2"
+      KC_CACHE: local
+    volumes:
+      - ${KC_REALM:?}:/opt/keycloak/data/import/river-realm.json:ro
+      - ${KC_JAR:?}:/opt/keycloak/providers/hydroshare.jar:ro
+    depends_on:
+      identity-db: {condition: service_healthy}
+      auth: {condition: service_started}
+    restart: unless-stopped
+  auth:
+    environment:
+      KC_LINK: ${KC_LINK:?}
+    command: uvicorn repository_api.auth:app --host 0.0.0.0 --port 8001 --no-access-log
+  api:
+    environment:
+      REPOSITORY_ORIGIN: ${CHECKPOINT_ORIGIN:?}
+      REQUIRE_VERIFIED_EMAIL: "false"
+      KC_SECRET: ${KC_SECRET:?}
+    ports: !reset []
+    command: uvicorn repository_api.main:app --host 0.0.0.0 --port 8000 --forwarded-allow-ips=* --no-access-log
+  front:
+    image: nginx:alpine
+    volumes:
+      - ./infra/checkpoint/router.conf:/etc/nginx/nginx.conf:ro
+    ports: ["${PRIVATE_IP:?}:${CHECKPOINT_PORT:-8000}:8000"]
+    depends_on: [api,keycloak]
+    restart: unless-stopped
+volumes:
+  identity:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE}_identity

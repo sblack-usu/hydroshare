@@ -1,4 +1,4 @@
-"""Loopback-only authorization code flow with server-side state and sessions."""
+"""Pilot authorization code flow with server-side state and sessions."""
 
 import base64
 import hashlib
@@ -15,11 +15,13 @@ from django.db import transaction, connection
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from repository_api.db import User, local_user
+from repository_api.routers.legacy_identity import legacy_subject
 
 router = APIRouter(prefix="/api/oidc", include_in_schema=False)
-ORIGIN = "http://127.0.0.1:19680"
+ORIGIN = os.environ.get("REPOSITORY_ORIGIN", "http://127.0.0.1:19680")
+SECURE = ORIGIN.startswith("https://")
 CALLBACK = ORIGIN + "/api/oidc/callback"
-ISSUER = "http://localhost:19683/auth/realms/river"
+ISSUER = (ORIGIN if SECURE else "http://localhost:19683") + "/auth/realms/river"
 PUBLIC = ISSUER + "/protocol/openid-connect/"
 INTERNAL = "http://keycloak:8080/auth/realms/river/protocol/openid-connect/"
 CLIENT = "repository"
@@ -36,13 +38,17 @@ def require(test):
 def resolve(c):
     name = c.get("preferred_username", "")
     email = c.get("email", "")
-    require(
-        c.get("email_verified") is True and email and len(email) <= 254 and c.get("sub")
-    )
+    require(email and len(email) <= 254 and c.get("sub"))
     require(re.fullmatch(r"[a-zA-Z0-9_.-]{1,150}", name) and name.lower() != "visitor")
+    verified = c.get("email_verified") is True
+    require(verified or os.environ.get("REQUIRE_VERIFIED_EMAIL") == "false")
     tag = "!oidc:" + hashlib.sha256((ISSUER + "\0" + c["sub"]).encode()).hexdigest()
     with connection.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(196801)")
+        if connection.vendor == "postgresql":
+            cur.execute("SELECT pg_advisory_xact_lock(196801)")
+        else:
+            # Serialize claims with the existing SQLite writer lock.
+            cur.execute("UPDATE auth_user SET id=id WHERE 0")
     matches = list(User.objects.filter(username__iexact=name)[:2])
     require(len(matches) <= 1)
     u = matches[0] if matches else None
@@ -55,7 +61,11 @@ def resolve(c):
     if u:
         require(u.is_active and not u.is_staff and not u.is_superuser)
         require(
-            (imported and u.has_usable_password())
+            (
+                imported
+                and u.has_usable_password()
+                and (verified or c["sub"] == legacy_subject(u))
+            )
             or secrets.compare_digest(u.password, tag)
         )
         return u
@@ -63,7 +73,7 @@ def resolve(c):
     return User.objects.create(
         username=name,
         password=tag,
-        email=email,
+        email=email if verified else "",
         first_name=c.get("given_name", "")[:30],
         last_name=c.get("family_name", "")[:30],
     )
@@ -114,6 +124,7 @@ def login(request: Request, next: str = "/"):
         "river_flow",
         browser,
         max_age=600,
+        secure=SECURE,
         httponly=True,
         samesite="lax",
         path="/api/oidc",
@@ -160,7 +171,12 @@ def callback(request: Request, state: str, code: str):
     response = RedirectResponse(destination, 303)
     response.delete_cookie("river_flow", path="/api/oidc")
     response.set_cookie(
-        "river_session", session, max_age=900, httponly=True, samesite="lax"
+        "river_session",
+        session,
+        max_age=900,
+        secure=SECURE,
+        httponly=True,
+        samesite="lax",
     )
     return response
 

@@ -27,9 +27,12 @@ def provision(path):
     if User.objects.filter(username__in=["asdf", "alice", "bob"]).exists():
         raise ValueError("Refusing a demo volume")
     visitor, _ = User.objects.get_or_create(username="visitor")
-    visitor.set_unusable_password()
-    visitor.save()
-    User.objects.exclude(username__in=[*users, "visitor"]).update(is_active=False)
+    if visitor.has_usable_password():
+        visitor.set_unusable_password()
+        visitor.save()
+    User.objects.exclude(username__in=[*users, "visitor"]).exclude(
+        password__startswith="!oidc:"
+    ).update(is_active=False)
     for username, password in users.items():
         user, _ = User.objects.get_or_create(username=username)
         if user.is_superuser or user.is_staff:
