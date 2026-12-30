@@ -4,7 +4,7 @@
 
 The repository is an independent deployment built from existing HydroShare components. Keycloak handles sign-in. HydroShare’s S3 proxy checks resource permissions, and a thin API documented with OpenAPI serves the schema-driven Vue resource page and file browser. File changes trigger extraction and metadata updates for Atlas Discover.
 
-**What changed.** From develop `4d2ac28c4` to pilot `5b39df8c3`, tracked Python files fell from **940 to 324**, with **140,115 fewer lines** including tests and the generated SDK. The default local Compose stack went from **13 to 7 long-running services**, plus a one-time initializer in the pilot. The [comparison](architecture-checkpoint-assessment.md#code-and-service-counts) separates local services from the deployed pilot.
+**What changed.** From develop `4d2ac28c4` to pilot `5b39df8c3`, tracked Python files fell from **940 to 324**, with **140,115 fewer lines** including tests and the generated SDK. The default local Compose stack went from **13 to 7 long-running services**, plus a one-time initializer in the pilot. The historical development schema had **206 tables**. The SQLite pilot has **14**, including eight Django tables and six for resource IDs, publication and access control. GCS holds descriptive metadata, file and content-type inventories and provenance. The [comparison](architecture-checkpoint-assessment.md#code-and-service-counts) separates local services from the deployed pilot.
 
 ## Progress against refactor objectives
 
