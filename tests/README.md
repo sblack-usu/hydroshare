@@ -19,3 +19,5 @@ uv run --with pyld==3.3.0 python tests/integration/graphs.py
 python3 tests/integration/prehistory.py
 python3 tests/integration/wide.py
 ```
+
+For the optional [PostgreSQL compatibility proof](../docs/standalone/COMPATIBILITY.md), run `sh tests/compat/run.sh` from the root after building the API image.
