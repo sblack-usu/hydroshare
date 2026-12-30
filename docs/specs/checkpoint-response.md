@@ -1,10 +1,10 @@
 # 3.1.3 Architecture checkpoint · independent repository
 
-**Recommendation for Scott and Callie:** fund a time-limited, colleague-accessible cost trial of one fresh repository. The local proof supports that step. It does not establish affordable operation, production readiness or an upgrade path for existing deployments.
+**Recommendation for Scott and Callie.** Use the running scientific trial to measure costs and test the two decision gates below. Production savings, resilience and upgrade compatibility remain open.
 
 This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and which capabilities justify maintaining it. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
-**Trial update.** The restricted scientific instance has passed VM smoke checks. Named-user browser verification and measured costs remain open. The [native PostgreSQL proof](../standalone/COMPATIBILITY.md) ran separately on synthetic data. It preserved integer keys, ACL rows and DOI values without views or row migration. Both local profiles passed browser tests. Production schema compatibility still needs an approved audit.
+**Trial update.** The restricted scientific deployment passed restart checks. RiverLab has eight resources, 16 verified files including two GeoTIFFs, three synthetic collaborators and two groups. The reviewer sees seven examples through My Resources and Discover. IAP currently admits only the approved reviewer. [Native PostgreSQL](../standalone/COMPATIBILITY.md) and Keycloak passed local tests for preserved IDs, signup, group sharing and revocation. Cloud Keycloak rollout and an authenticated browser check are pending.
 
 ## Progress against refactor objectives
 
@@ -18,7 +18,7 @@ This revision supersedes the [earlier response](https://github.com/sblack-usu/hy
 
 **Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$62/month low** and **$252/month higher** in Iowa. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
 
-**Remaining effort:** provisionally **4–7 engineering days** after approval, plus a seven-day observation window and billing lag. [Acceptance and breakdown](architecture-checkpoint-assessment.md) separate the trial from hardening. Only approve a dedicated sandbox, region, named reviewers, spending envelope and shutdown date. No beta, federation, multi-tenancy, migration or real DOI registration.
+**Remaining trial effort.** Allow an estimated **2–3 engineering days** for access checks, colleague exercises and cost analysis, plus seven observation days and billing lag. [Acceptance and breakdown](architecture-checkpoint-assessment.md#remaining-trial-work). Additional reviewers require approval. This excludes resolving rollout defects, production hardening, migration, multi-tenancy and real DOI registration.
 
 ## What would justify keeping HydroShare?
 
