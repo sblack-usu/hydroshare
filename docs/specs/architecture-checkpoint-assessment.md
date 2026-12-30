@@ -31,14 +31,14 @@ Earlier isolated 5,000-file prototype runs, one resource per profile. [Measureme
 
 The split deferred file detail, used a coalesced batch and excluded Atlas write time from the new initial merge. Readiness and history counts differ. Initial builds remained expensive. Full export, retained revisions and changing the search filename array still scale with inventory size.
 
-## Independent decision gates
+## Evaluating repository approaches
 
 Use the two profiles to test separate hypotheses. For each, record a recurring use case, the user’s current alternative, observed task completion and errors, reviewer feedback and expected frequency. Compare measured operating costs with estimated ongoing support, security and upgrade effort. Mark missing evidence as unresolved. Proposed features do not count as benefits.
 
 - **A · Permission-aware S3 delegation.** In the generic profile, ask a colleague to use a standard S3 client with short-lived credentials to read and write one shared resource. Verify denial outside the resource and after revocation with the same credentials. Compare the steps and support burden with their existing file workflow. Run this exercise locally using the [scoped client test](../../tests/integration/scoped_test.py). The [minimum cloud trial](../../infra/checkpoint/README.md) exercises browser and API access only. It cannot establish remote S3 usability or the cost of securing a remote endpoint.
 - **B · Configurable scientific content types.** Ask a researcher to interpret the same GeoTIFF in each profile. Check whether automatic extraction, editable band metadata, source attribution and map display improve interpretation or reduce manual entry. Record corrections, processing delays and the effort to maintain extractors, schemas and views. GeoTIFF is the tested example. Other formats need separate evidence.
 
-Apply the [four outcomes](checkpoint-response.md#what-would-justify-keeping-hydroshare) after review. **A alone** can sustain generic HydroShare. **B alone** calls for comparing scientific extensions and their maintenance across community platforms. **Both** support retaining both profiles if affordable. **Neither** warrants a serious adoption assessment of [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/) before funding a custom generic repository. Check actual workflow fit, preservation requirements and staffing before choosing.
+Either capability can be useful independently, and some workflows may benefit from both. Compare [repository approaches](checkpoint-response.md#evaluating-repository-approaches) against observed needs. Consider generic HydroShare for delegated S3 access and compare scientific workflows with available community extensions. Where standard functions suffice, include [Zenodo](https://about.zenodo.org/) and [InvenioRDM](https://inveniosoftware.org/products/rdm/) in the comparison. Evaluate workflow fit, preservation, staffing and costs before drawing conclusions.
 
 ## Remaining trial work
 
@@ -46,11 +46,11 @@ The scientific deployment is running behind IAP with a single approved reviewer.
 
 | Estimated engineering days | Exit condition |
 | --- | --- |
-| 0.5–1 | Confirm browser sign-in, registration, logout and denied access. Recheck the example inventory, permissions and mock publication after the trial database conversion. |
-| 0.5–1 | Run the two decision exercises with colleagues locally or with separately approved trial access. Record successes, friction and ongoing maintenance needs. |
+| 0.5–1 | Confirm browser sign-in, registration, logout and denied access. Recheck the example inventory, permissions and mock publication through the IAP entry point. |
+| 0.5–1 | Run the two workflow exercises with colleagues locally or with separately approved trial access. Record successes, friction and ongoing maintenance needs. |
 | 1 | Measure one idle day, three light days and three busier days. Record queue drain, failures, disk and memory headroom, latency and billing SKUs. Report actual spending and normalized monthly cost against both targets. Agree on teardown or renewal. |
 
-Estimate **2–3 engineering days** plus seven elapsed observation days and billing lag. This excludes resolving unexpected rollout defects and external approval delays. [Cost assumptions and validation](../../infra/checkpoint/COST.md). The list-price scenarios are unmeasured. The local Keycloak JVM adds up to 512 MiB of heap plus native memory and a second database on the same PostgreSQL server. Validate headroom before changing capacity.
+Estimate **2–3 engineering days** plus seven elapsed observation days and billing lag. This excludes resolving unexpected rollout defects and external approval delays. [Cost assumptions and validation](../../infra/checkpoint/COST.md). The list-price scenarios are unmeasured. The trial Keycloak JVM adds up to 512 MiB of heap plus native memory. Its PostgreSQL database shares the existing VM and disk. The native repository schema remains a separate local proof. Validate headroom before changing capacity.
 
 **Separate reliability decision.** Before unattended ingestion, add durable dirty revisions, idempotent retry, missed-event reconciliation and a multi-worker promotion guard. Budget roughly 2–4 engineering days for a tested reconciliation prototype or 1–2 weeks for a production-quality implementation of that component. These are alternative estimates, not measured work or a complete production schedule. Retention, backup/restore, scalable ACL evaluation, security review, worker isolation, service monitoring and preservation policy require separate scope.
 

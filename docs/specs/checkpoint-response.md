@@ -1,8 +1,8 @@
 # 3.1.3 Architecture checkpoint · independent repository
 
-**Recommendation for Scott and Callie.** Use the running scientific trial to measure costs and test the two decision gates below. Production savings, resilience and upgrade compatibility remain open.
+**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Use the running scientific trial to measure costs and compare workflows. Production savings, resilience and upgrade compatibility remain open.
 
-This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and which capabilities justify maintaining it. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
+This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and how its capabilities meet user needs. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
 **Trial update.** The restricted scientific deployment passed restart checks. RiverLab has eight resources, 16 verified files including two GeoTIFFs, three synthetic collaborators and two groups. The reviewer sees seven examples through My Resources and Discover. IAP currently admits only the approved reviewer. [Native PostgreSQL](../standalone/COMPATIBILITY.md) and Keycloak passed local tests for preserved IDs, signup, group sharing and revocation. Cloud Keycloak rollout and an authenticated browser check are pending.
 
@@ -20,15 +20,15 @@ This revision supersedes the [earlier response](https://github.com/sblack-usu/hy
 
 **Remaining trial effort.** Allow an estimated **2–3 engineering days** for access checks, colleague exercises and cost analysis, plus seven observation days and billing lag. [Acceptance and breakdown](architecture-checkpoint-assessment.md#remaining-trial-work). Additional reviewers require approval. This excludes resolving rollout defects, production hardening, migration, multi-tenancy and real DOI registration.
 
-## What would justify keeping HydroShare?
+## Evaluating repository approaches
 
-Evaluate **A, permission-aware access delegation through standard S3 clients**, and **B, configurable scientific extraction, metadata and display**, independently. For each, ask colleagues to test a real workflow, describe the benefit over their current approach and weigh it against operating and maintenance costs. The profiles demonstrate technical feasibility. Reviewer feedback will establish whether either capability is worth keeping.
+Evaluate **A, permission-aware access delegation through standard S3 clients**, and **B, configurable scientific extraction, metadata and display**, independently. For each, ask colleagues to test a real workflow, describe the benefit over their current approach and weigh it against operating and maintenance costs. The profiles demonstrate technical feasibility. Either capability or their combination may distinguish the repository for particular workflows.
 
-| Value demonstrated | Direction |
+| Workflow emphasis | Options to compare |
 | --- | --- |
-| A only | Scoped S3 access alone can justify a lightweight generic HydroShare repository with scientific processing disabled. |
-| B only | Compare HydroShare’s scientific workflows with community platforms and their extension ecosystems before choosing where to maintain them. |
-| Both | Retain both profiles if the combined benefit justifies the full cost. |
-| Neither | Prioritize evaluating and adopting an existing repository service such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) over maintaining custom software solely for standard repository functions. |
+| Scoped S3 access | Evaluate lightweight generic HydroShare with scientific processing disabled against current file access workflows. |
+| Scientific metadata | Compare HydroShare’s scientific workflows with community platforms and their extension ecosystems before choosing where to maintain them. |
+| Both capabilities | Compare the benefits and support costs of offering both profiles from a single codebase. |
+| Standard repository functions | Where generic features suffice, compare the standalone trial with a service such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) on workflow fit, cost and preservation. |
 
-[Evidence to collect](architecture-checkpoint-assessment.md#independent-decision-gates) includes a local S3 client exercise because the minimum cloud trial keeps the proxy internal. An untested use case remains open. No platform decision has been made.
+[Evidence to collect](architecture-checkpoint-assessment.md#evaluating-repository-approaches) includes a local S3 client exercise because the minimum cloud trial keeps the proxy internal. An untested use case remains open. No platform decision has been made.
