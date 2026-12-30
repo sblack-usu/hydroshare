@@ -8,7 +8,7 @@ from botocore.exceptions import ClientError
 from fastapi import Depends, HTTPException, Response
 from fastapi.security import HTTPBasic
 
-from repository_api.db import PC, Resource, User, privilege, signing_key
+from repository_api.db import PC, lookup, local_user, privilege, signing_key
 from repository_api.models.files import scope, sidecar, valid_path
 from repository_api.settings import (
     AUTHORED,
@@ -21,9 +21,15 @@ from repository_api.settings import (
 
 def current(credentials=Depends(HTTPBasic(auto_error=False))):
     if not credentials:
-        return User.objects.get(username="visitor")
-    user = User.objects.filter(username=credentials.username, is_active=True).first()
-    if not user or not user.check_password(credentials.password):
+        return local_user("visitor")
+    from django.contrib.auth.hashers import check_password
+
+    user = local_user(credentials.username)
+    if (
+        not user
+        or user.username == "visitor"
+        or not check_password(credentials.password, user.password)
+    ):
         raise HTTPException(
             401, "Invalid local credentials", headers={"WWW-Authenticate": "Basic"}
         )
@@ -36,8 +42,8 @@ def member(user=Depends(current)):
     return user
 
 
-def resource_for(pk, user, needed=PC.VIEW):
-    resource = Resource.objects.filter(pk=pk).first()
+def resource_for(pk, user, needed=PC.VIEW, lock=False):
+    resource = lookup(pk, lock)
     if not resource or privilege(user, resource) > needed:
         raise HTTPException(403, "Insufficient access")
     return resource

@@ -4,6 +4,8 @@
 
 This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and which capabilities justify maintaining it. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
+**Trial update.** The restricted scientific instance has passed VM smoke checks. Named-user browser verification and measured costs remain open. The [native PostgreSQL proof](../standalone/COMPATIBILITY.md) ran separately on synthetic data. It preserved integer keys, ACL rows and DOI values without views or row migration. Both local profiles passed browser tests. Production schema compatibility still needs an approved audit.
+
 ## Progress against refactor objectives
 
 [The original checkpoint (#6650)](https://github.com/hydroshare/hydroshare/issues/6650) asks whether lighter configurations are viable. **The standalone proof is on track for a limited trial.** Both profiles support local access control, scoped S3 operations, metadata editing, sharing, search and mock publication. The largest unresolved design question is how much protection each data tier needs and what it costs.

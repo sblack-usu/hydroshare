@@ -4,7 +4,15 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from api.routers.events import router
 from api.sigv4 import verify_signature_v4
-from repository_api.db import User, Resource, PC, privilege, signing_key
+from repository_api.db import (
+    local_user,
+    lookup,
+    frozen,
+    NATIVE,
+    PC,
+    privilege,
+    signing_key,
+)
 from repository_api.settings import META, DATA, AUTHORED, CANONICAL
 
 app = FastAPI()
@@ -33,7 +41,7 @@ def verify(payload: dict):
     )
     if int(expires) < datetime.now(timezone.utc).timestamp() or target != rid:
         return {"allow": False}
-    user = User.objects.filter(username=username, is_active=True).first()
+    user = local_user(username)
     if not user:
         return {"allow": False}
     date = datetime.strptime(
@@ -49,13 +57,17 @@ def verify(payload: dict):
 @app.post("/minio/authorization/")
 def authorize(payload: dict):
     check = payload["input"]
-    user = User.objects.filter(
-        username=check["conditions"]["username"][0], is_active=True
-    ).first()
+    user = local_user(check["conditions"]["username"][0])
     rid, _, key = check["object"].partition("/")
-    resource = Resource.objects.filter(pk=rid).first()
+    resource = lookup(rid)
     allowed = False
     if user and resource:
+        if (
+            NATIVE
+            and resource.raccess.require_download_agreement
+            and check["bucket"] == DATA
+        ):
+            return {"result": {"allow": False}}
         level = privilege(user, resource)
         read = check["action"] in ("s3:GetObject", "s3:HeadObject", "s3:ListBucket")
         writable = (check["bucket"] == DATA and key.startswith("data/contents/")) or (
@@ -74,8 +86,7 @@ def authorize(payload: dict):
                         or (
                             is_sidecar(key)
                             and check["action"] == "s3:PutObject"
-                            and not resource.published
-                            and not resource.doi
+                            and not frozen(resource)
                         )
                     )
                 }
@@ -86,8 +97,7 @@ def authorize(payload: dict):
                 or (check["action"] == "s3:DeleteObject" and check["bucket"] == DATA)
             )
             and writable
-            and not resource.published
-            and not resource.doi
+            and not frozen(resource)
             and level <= PC.CHANGE
         )
     return {"result": {"allow": allowed}}
@@ -95,7 +105,11 @@ def authorize(payload: dict):
 
 @app.get("/state/{rid}")
 def lifecycle(rid: str):
-    resource = Resource.objects.get(pk=rid)
+    resource = lookup(rid)
+    if not resource:
+        from fastapi import HTTPException
+
+        raise HTTPException(404)
     return {
         "published": resource.published,
         "doi": resource.doi if resource.published else "",

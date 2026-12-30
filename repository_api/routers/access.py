@@ -5,7 +5,7 @@ from django.db import transaction
 from fastapi import APIRouter, Depends, HTTPException
 
 from hs_access_control.models import GroupResourcePrivilege as GroupGrant
-from repository_api.db import PC, Grant, Resource, User, privilege
+from repository_api.db import PC, Grant, NATIVE, lookup, User, privilege
 from repository_api.dependencies import current, member, resource_for
 from repository_api.models.access import ACL, Change, EffectivePermission, Success
 from repository_api.routers import workspace
@@ -100,7 +100,7 @@ def principal(user_id, group_id, user, resource):
 
 @transaction.atomic
 def change(pk, user, level, user_id=None, group_id=None, via_access=False):
-    resource = resource_for(pk, user, PC.CHANGE if via_access else PC.VIEW)
+    resource = resource_for(pk, user, PC.CHANGE if via_access else PC.VIEW, lock=True)
     actor = privilege(user, resource)
     target = principal(user_id, group_id, user, resource)
     if group_id is not None:
@@ -119,6 +119,7 @@ def change(pk, user, level, user_id=None, group_id=None, via_access=False):
     if actor != PC.OWNER:
         if (
             resource.published
+            or (NATIVE and not resource.raccess.shareable)
             or (target == user and level < previous)
             or actor > level
             or (level >= previous and target != user)
@@ -188,6 +189,6 @@ def share_group(
 @router.get("/api/resources/{pk}/permission", response_model=EffectivePermission)
 def permission(pk: str, user=Depends(current)):
     """Effective privilege for this request including public read access."""
-    resource = Resource.objects.filter(pk=pk).first()
+    resource = lookup(pk)
     level = privilege(user, resource) if resource else PC.NONE
     return {"permission": ["", "owner", "edit", "view", "none"][level]}

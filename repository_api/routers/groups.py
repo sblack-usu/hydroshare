@@ -68,7 +68,7 @@ def summary(g, user):
         id=g.id,
         name=g.name,
         description=p.description,
-        purpose=p.purpose,
+        purpose=p.purpose or "",
         privacy="public"
         if p.public
         else "discoverable"

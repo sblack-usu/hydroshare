@@ -1,6 +1,6 @@
 from repository_api.fold_groups import upgrade
 from django.conf import settings
-from repository_api.db import User, PC, Resource
+from repository_api.db import NATIVE, User, PC, Resource
 from django.contrib.auth.models import Group
 from hs_access_control.models import GroupAccess, UserGroupPrivilege
 from django.core.management import call_command
@@ -42,8 +42,13 @@ if not list(db.discovery.list_search_indexes("fuzzy_search")):
     )
 
 
-upgrade(Path(settings.DATABASES["default"]["NAME"]))
-call_command("migrate", run_syncdb=True, interactive=False)
+if NATIVE:
+    # PostgreSQL initialization belongs solely to a new, empty Docker volume.
+    if User.objects.exists() or os.environ.get("NATIVE_EXISTING") == "1":
+        raise SystemExit(0)
+else:
+    upgrade(Path(settings.DATABASES["default"]["NAME"]))
+    call_command("migrate", run_syncdb=True, interactive=False)
 if os.environ.get("CHECKPOINT_USERS"):
     if os.environ.get("LOCAL_LOOPBACK_DEMO") == "1":
         raise RuntimeError("Conflicting bootstrap modes")
@@ -90,7 +95,7 @@ from celery import Celery  # noqa: E402
 
 queue = Celery(broker=os.environ["CELERY_BROKER_URL"])
 for rid in db.discovery.distinct("_id", {"content_types": {"$exists": False}}):
-    if Resource.objects.filter(pk=rid).exists():
+    if Resource.objects.filter(short_id=rid).exists():
         queue.send_task(
             "hs_event_s3.tasks.sync_discovery_collection", args=[rid], queue="s3_events"
         )

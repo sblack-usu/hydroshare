@@ -1,0 +1,30 @@
+# Fresh local PostgreSQL instance. Never bind the existing demo SQLite volume as PostgreSQL.
+x-pg: &pg
+  HS_DATABASE: postgres
+  PG_KEY: ${PG_KEY:?set PG_KEY}
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_KEY}
+      POSTGRES_DB: repository
+    volumes:
+      - native:/var/lib/postgresql/data
+      - ./repository_api/native.sql:/docker-entrypoint-initdb.d/10-repository.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -h 127.0.0.1 -d repository"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  initialize:
+    environment:
+      <<: *pg
+    depends_on:
+      postgres: {condition: service_healthy}
+  auth:
+    environment: *pg
+  api:
+    environment: *pg
+volumes:
+  native:
+    name: ${COMPOSE_PROJECT_NAME}_${PROFILE:-generic}_native

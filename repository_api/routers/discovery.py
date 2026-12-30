@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pymongo import MongoClient
 
-from repository_api.db import Resource
+from repository_api.db import NATIVE, resources
 from repository_api.dependencies import current
 from repository_api.settings import ENABLED
 
@@ -37,14 +37,19 @@ HINTS = {
 
 
 def visible(user):
-    qs = Resource.objects.all()
+    qs = resources()
     if not user.is_superuser:
-        qs = qs.filter(
-            Q(published=True)
-            | Q(r2urp__user=user)
-            | Q(r2grp__group__gaccess__active=True, r2grp__group__g2ugp__user=user)
+        scope = (
+            (Q(raccess__public=True) | Q(raccess__discoverable=True))
+            if NATIVE
+            else Q(published=True)
         )
-    return list(qs.values_list("pk", flat=True).distinct())
+        if user.pk != -1:
+            scope |= Q(r2urp__user=user) | Q(
+                r2grp__group__gaccess__active=True, r2grp__group__g2ugp__user=user
+            )
+        qs = qs.filter(scope)
+    return list(qs.values_list("short_id", flat=True).distinct())
 
 
 def projection(row):

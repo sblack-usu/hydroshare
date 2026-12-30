@@ -1,11 +1,67 @@
 from django.contrib.auth.models import Group, User
 from django.db import models
+from django.conf import settings
+from django.utils import timezone
 
 
-class BaseResource(models.Model):
-    short_id = models.CharField(max_length=32, primary_key=True)
-    published = models.BooleanField(default=False)
-    doi = models.CharField(max_length=80, blank=True)
+NATIVE = settings.DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql"
+
+if NATIVE:
+
+    class Page(models.Model):
+        """Projection of the retained Mezzanine parent. Required insert fields are set explicitly."""
+
+        site_id = models.IntegerField(default=1)
+        keywords_string = models.CharField(max_length=500, default="")
+        title = models.CharField(max_length=500)
+        slug = models.CharField(max_length=2000)
+        description = models.TextField(default="")
+        gen_description = models.BooleanField(default=False)
+        status = models.IntegerField(default=2)
+        in_sitemap = models.BooleanField(default=False)
+        login_required = models.BooleanField(default=False)
+        created = models.DateTimeField(default=timezone.now)
+        updated = models.DateTimeField(default=timezone.now)
+        content_model = models.CharField(max_length=50, default="baseresource")
+
+        class Meta:
+            db_table = "pages_page"
+
+    class BaseResource(models.Model):
+        page_ptr = models.OneToOneField(
+            Page, on_delete=models.CASCADE, primary_key=True
+        )
+        short_id = models.CharField(max_length=32, db_index=True)
+        doi = models.CharField(max_length=128, default="", blank=True)
+        creator_id = models.IntegerField()
+        last_changed_by_id = models.IntegerField()
+        user_id = models.IntegerField()
+
+        @property
+        def published(self):
+            return self.raccess.published
+
+        class Meta:
+            db_table = "hs_core_genericresource"
+
+    class ResourceAccess(models.Model):
+        resource = models.OneToOneField(
+            BaseResource, on_delete=models.CASCADE, related_name="raccess"
+        )
+        active = models.BooleanField(default=True)
+        discoverable = models.BooleanField(default=False)
+        public = models.BooleanField(default=False)
+        shareable = models.BooleanField(default=True)
+        published = models.BooleanField(default=False)
+        immutable = models.BooleanField(default=False)
+        require_download_agreement = models.BooleanField(default=False)
+        allow_private_sharing = models.BooleanField(default=False)
+else:
+
+    class BaseResource(models.Model):
+        short_id = models.CharField(max_length=32, primary_key=True)
+        published = models.BooleanField(default=False)
+        doi = models.CharField(max_length=80, blank=True)
 
 
 class PrivilegeCodes(object):
@@ -73,6 +129,8 @@ class UserResourcePrivilege(PrivilegeBase):
     for other kinds of privilege.
     """
 
+    if NATIVE:
+        exhibit = models.BooleanField(default=False)
     privilege = models.IntegerField(
         choices=PrivilegeCodes.CHOICES, editable=False, default=PrivilegeCodes.VIEW
     )
@@ -115,7 +173,10 @@ class GroupAccess(models.Model):
     )
     active = models.BooleanField(default=True)
     description = models.TextField(default="")
-    purpose = models.TextField(default="")
+    purpose = models.TextField(default="", null=NATIVE)
+    if NATIVE:
+        date_created = models.DateTimeField(default=timezone.now)
+        picture = models.CharField(max_length=100, null=True)
     discoverable = models.BooleanField(default=False)
     public = models.BooleanField(default=False)
     shareable = models.BooleanField(default=True)
@@ -179,6 +240,8 @@ class GroupResourcePrivilege(PrivilegeBase):
     the group, as listed in UserGroupPrivilege above.
     """
 
+    if NATIVE:
+        exhibit = models.BooleanField(default=False)
     privilege = models.IntegerField(
         choices=PrivilegeCodes.CHOICES, editable=False, default=PrivilegeCodes.VIEW
     )

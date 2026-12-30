@@ -4,7 +4,8 @@ from api.celery_app import celery_app
 from fastapi import APIRouter, Depends, HTTPException
 
 from repository_api import doi
-from repository_api.db import PC, Resource
+from repository_api.db import PC, Resource, NATIVE, frozen
+from django.db import transaction
 from repository_api.dependencies import member, resource_for, storage
 from repository_api.snapshots import Snapshot
 from repository_api.settings import (
@@ -30,9 +31,12 @@ def publish(pk: str, user=Depends(member)):
     resource = resource_for(pk, user, PC.OWNER)
     if not resource.published:
         # Reserve the deposit before reading S3. The proxy denies new writes while pending.
-        if not Resource.objects.filter(pk=pk, published=False, doi="").update(
-            doi="pending"
-        ):
+        with transaction.atomic():
+            resource = resource_for(pk, user, PC.OWNER, lock=True)
+            reserved = not frozen(resource) and Resource.objects.filter(
+                pk=resource.pk, doi=""
+            ).update(doi="pending")
+        if not reserved:
             raise HTTPException(409, "Deposit pending reconciliation")
         try:
             snap = Snapshot(user, pk, protected=True)
@@ -46,20 +50,30 @@ def publish(pk: str, user=Depends(member)):
             if projection != authored:
                 raise HTTPException(409, "Wait for canonical metadata")
         except Exception:
-            Resource.objects.filter(pk=pk, doi="pending").update(doi="")
+            Resource.objects.filter(pk=resource.pk, doi="pending").update(doi="")
             raise
         try:
             identifier = doi.register(pk, doc)
         except ValueError:
-            Resource.objects.filter(pk=pk, doi="pending").update(doi="")
+            Resource.objects.filter(pk=resource.pk, doi="pending").update(doi="")
             raise HTTPException(422, "Check test settings and creator") from None
         except doi.DepositError:
             raise HTTPException(
                 502, "Deposit unconfirmed. Reconcile before retrying."
             ) from None
-        Resource.objects.filter(pk=pk, doi="pending").update(
-            published=True, doi=identifier
-        )
+        with transaction.atomic():
+            pending = Resource.objects.filter(pk=resource.pk, doi="pending")
+            if NATIVE:
+                from hs_access_control.models import ResourceAccess
+
+                if not pending.update(
+                    doi=identifier
+                ) or not ResourceAccess.objects.filter(resource=resource).update(
+                    published=True, public=True, discoverable=True, immutable=True
+                ):
+                    raise HTTPException(409, "Publication state changed")
+            else:
+                pending.update(published=True, doi=identifier)
         resource.doi = identifier
     celery_app.send_task(
         "hs_event_s3.tasks.sync_discovery_collection", args=[pk], queue="s3_events"

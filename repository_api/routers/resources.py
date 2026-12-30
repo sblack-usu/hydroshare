@@ -5,7 +5,7 @@ import fastjsonschema
 from django.db import transaction
 from fastapi import APIRouter, Depends, Header, HTTPException
 
-from repository_api.db import PC, Grant, Resource
+from repository_api.db import PC, Grant, Resource, NATIVE
 from repository_api.dependencies import ETAG, current, member, storage
 from repository_api.snapshots import Snapshot
 from repository_api.settings import (
@@ -32,22 +32,27 @@ def create(metadata: dict, user=Depends(member)):
     """Allocate a private UUID and submit the first authored object. Indexing is asynchronous."""
     encode_metadata(metadata)
     with transaction.atomic():
-        resource = Resource.objects.create(short_id=uuid4().hex)
+        if NATIVE:
+            from repository_api.native import allocate
+
+            resource = allocate(uuid4().hex, user)
+        else:
+            resource = Resource.objects.create(short_id=uuid4().hex)
         Grant.objects.create(
             resource=resource, user=user, grantor=user, privilege=PC.OWNER
         )
     try:
         storage(
             user,
-            resource.pk,
+            resource.short_id,
             AUTHORED,
             encode_metadata(metadata),
         )
     except HTTPException as e:
         if e.status_code in (400, 403, 413, 422):
-            resource.delete()
+            (resource.page_ptr if NATIVE else resource).delete()
         raise
-    return {"id": resource.pk}
+    return {"id": resource.short_id}
 
 
 @router.get(

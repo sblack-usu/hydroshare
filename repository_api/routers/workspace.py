@@ -5,7 +5,14 @@ from django.db.models import Q
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
-from repository_api.db import PC, Grant, GroupGrant, Resource, User, privilege
+from repository_api.db import (
+    PC,
+    Grant,
+    GroupGrant,
+    User,
+    privilege,
+    resources as accessible_rows,
+)
 from repository_api.dependencies import member
 
 
@@ -83,9 +90,11 @@ def workspace(user=Depends(member)):
         }
         for g in groups
     ]
-    resources = Resource.objects.filter(
-        Q(r2urp__user=user) | Q(r2grp__group__in=groups)
-    ).distinct()
+    resources = (
+        accessible_rows()
+        .filter(Q(r2urp__user=user) | Q(r2grp__group__in=groups))
+        .distinct()
+    )
     rows = []
     for resource in resources:
         level = privilege(user, resource)
@@ -97,7 +106,7 @@ def workspace(user=Depends(member)):
             direct = direct.filter(user=user)
         rows.append(
             {
-                "id": resource.pk,
+                "id": resource.short_id,
                 "role": PC.NAMES[level],
                 "published": resource.published,
                 "direct": [

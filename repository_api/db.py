@@ -3,6 +3,8 @@ import hmac
 import django
 from django.conf import settings
 
+NATIVE = os.getenv("HS_DATABASE") == "postgres"
+
 settings.configure(
     INSTALLED_APPS=[
         "django.contrib.auth",
@@ -10,6 +12,16 @@ settings.configure(
         "hs_access_control",
     ],
     DATABASES={
+        "default": dict(
+            ENGINE="django.db.backends.postgresql",
+            HOST="postgres",
+            NAME="repository",
+            USER="postgres",
+            PASSWORD=os.environ["PG_KEY"],
+        )
+    }
+    if NATIVE
+    else {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": "/db/repository.sqlite3",
@@ -32,11 +44,61 @@ def signing_key(key):
     return hmac.digest(settings.SECRET_KEY.encode(), key.encode(), "sha256").hex()
 
 
+def resources():
+    if NATIVE:
+        from django.db.models import Count
+
+        ambiguous = (
+            Resource.objects.values("short_id")
+            .annotate(total=Count("pk"))
+            .filter(total__gt=1)
+        )
+        return (
+            Resource.objects.select_related("raccess")
+            .filter(raccess__active=True)
+            .exclude(short_id__in=ambiguous.values("short_id"))
+        )
+    return Resource.objects.all()
+
+
+def lookup(short_id, lock=False):
+    # Historical short_id is indexed but not unique. Never choose an arbitrary grant set.
+    rows = resources().filter(short_id=short_id)
+    if lock and NATIVE:
+        rows = rows.select_for_update()
+    found = list(rows[:2])
+    return found[0] if len(found) == 1 else None
+
+
+def local_user(name):
+    if NATIVE and name == "visitor":
+        return User(pk=-1, username="visitor", is_active=True)
+    return User.objects.filter(username=name, is_active=True).first()
+
+
+def frozen(resource):
+    return (
+        resource.published
+        or bool(resource.doi)
+        or (NATIVE and resource.raccess.immutable)
+    )
+
+
 def privilege(user, resource):
-    level = Grant.get_privilege(user=user, resource=resource) if user else PC.NONE
+    if (
+        not resource
+        or (user and not user.is_active)
+        or (NATIVE and not resource.raccess.active)
+    ):
+        return PC.NONE
+    level = (
+        Grant.get_privilege(user=user, resource=resource)
+        if user and user.pk != -1
+        else PC.NONE
+    )
     if user and user.is_active and user.is_superuser:
         return PC.OWNER
-    if user and level > PC.CHANGE:
+    if user and user.pk != -1 and level > PC.CHANGE:
         group_level = (
             GroupGrant.objects.filter(
                 resource=resource, group__gaccess__active=True, group__g2ugp__user=user
@@ -46,6 +108,13 @@ def privilege(user, resource):
             .first()
         )
         level = min(level, group_level or PC.NONE)
+    if NATIVE:
+        flags = resource.raccess
+        if flags.public or flags.allow_private_sharing:
+            level = min(level, PC.VIEW)
+        if (flags.published or flags.immutable) and level == PC.CHANGE:
+            level = PC.VIEW
+        return level
     if resource.published and level != PC.OWNER:
         return PC.VIEW
     return level
