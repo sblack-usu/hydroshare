@@ -1,6 +1,7 @@
 import json
 
 from api.celery_app import celery_app
+import os
 from fastapi import APIRouter, Depends, HTTPException
 
 from repository_api import doi
@@ -72,9 +73,15 @@ def publish(pk: str, user=Depends(member)):
                     published=True, public=True, discoverable=True, immutable=True
                 ):
                     raise HTTPException(409, "Publication state changed")
+                if os.getenv("HS_GCS_DATA"):
+                    from repository_api.gcs import record
+                    from repository_api.settings import META
+                    record(pk, META, pk + "/" + AUTHORED)
             else:
                 pending.update(published=True, doi=identifier)
         resource.doi = identifier
+    if os.getenv("HS_GCS_DATA"):
+        return {"doi": resource.doi}
     celery_app.send_task(
         "hs_event_s3.tasks.sync_discovery_collection", args=[pk], queue="s3_events"
     )

@@ -292,7 +292,7 @@ class Generation:
                     raise ValueError("Conflicting historical object") from exc
         return version
 
-    def promote(self, doc):
+    def promote(self, doc, batch=None):
         if "hasPart" in doc:
             previous_files = {
                 p["name"] for p in (self.previous or {}).get("hasPart", [])
@@ -387,5 +387,6 @@ class Generation:
             Key=self.root + CANONICAL,
             Body=data,
             ContentType="application/ld+json",
+            **({"Metadata": {"batch": batch}} if batch else {}),
             **condition,
         )

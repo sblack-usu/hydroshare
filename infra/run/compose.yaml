@@ -1,0 +1,70 @@
+name: hs-native-next
+x-app: &app
+  image: hs-next-app
+  env_file: .env
+  environment:
+    HS_DATABASE: postgres
+    REPOSITORY_ORIGIN: https://127.0.0.1:19880
+    SNAPSHOT_ORIGIN: https://127.0.0.1:19880
+    HS_PROXY_URL: http://127.0.0.1:9000
+    KC_INTERNAL: http://127.0.0.1:8081
+    REQUIRE_VERIFIED_EMAIL: "false"
+    AUTH_SERVICE_URL: http://127.0.0.1:8001
+    PROFILE: scientific
+    DOI_MODE: mock
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    GOOGLE_CLOUD_PROJECT: local-test
+    STORAGE_EMULATOR_HOST: http://emu:4443
+    HS_GCS_DATA: local-data
+    HS_GCS_METADATA: local-metadata
+    HS_GCS_PENDING: local-pending
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_KEY}
+      POSTGRES_DB: repository
+      KC_DATABASE_PASSWORD: ${KC_DATABASE_PASSWORD}
+    volumes:
+      - ../../repository_api/native.sql:/docker-entrypoint-initdb.d/10.sql:ro
+      - ../keycloak/20-identity.sql:/docker-entrypoint-initdb.d/20.sql:ro
+  redis:
+    image: redis:7-alpine
+    environment:
+      PASS: ${REDIS_PASSWORD}
+    command: ["sh","-c","exec redis-server --requirepass $$PASS --maxmemory-policy noeviction"]
+  emu:
+    image: fsouza/fake-gcs-server:1.52.3
+    command: ["-scheme","http","-external-url","http://emu:4443","-public-host","emu:4443"]
+  atlas:
+    image: mongodb/mongodb-atlas-local:latest
+  web:
+    <<: *app
+    command: [web]
+  identity:
+    image: hs-next-id
+    network_mode: service:web
+    environment:
+      KC_DB_URL: jdbc:postgresql://postgres:5432/identity
+      KC_DB_USERNAME: identity
+      KC_DB_PASSWORD: ${KC_DATABASE_PASSWORD}
+      KC_LINK: ${KC_LINK}
+      KC_SECRET: ${KC_SECRET}
+      APP_ORIGIN: https://127.0.0.1:19880
+      KC_HOSTNAME: https://127.0.0.1:19880/auth
+      JAVA_OPTS_KC_HEAP: "-Xms96m -Xmx512m"
+      KC_DB_POOL_MAX_SIZE: "5"
+  s3:
+    <<: *app
+    command: [s3]
+  worker:
+    <<: *app
+    command: [worker]
+  edge:
+    depends_on: [web, s3]
+    image: nginx:alpine
+    ports: ["127.0.0.1:19880:443","127.0.0.1:19881:444"]
+    volumes:
+      - ./local.conf:/etc/nginx/nginx.conf:ro
+      - ../../.lab-tls:/tls:ro

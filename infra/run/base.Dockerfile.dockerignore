@@ -1,0 +1,3 @@
+*
+!repository_api/requirements.txt
+!infra/keycloak/requirements.txt

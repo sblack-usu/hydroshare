@@ -1,6 +1,6 @@
 # 3.1.3 Architecture checkpoint · independent repository
 
-**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Use the running scientific trial to measure costs and compare workflows. Production savings, resilience and upgrade compatibility remain open.
+**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Use the running scientific trial as a baseline for the [Cloud Run and GCS candidate](../../infra/run/README.md). The candidate has passed local checks and awaits deployment approval. Production savings, resilience and upgrade compatibility remain open.
 
 ## Progress against refactor objectives
 

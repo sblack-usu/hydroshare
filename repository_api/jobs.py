@@ -5,7 +5,7 @@ import redis
 from time import monotonic
 from repository_api.inventory import revise, read
 from repository_api.semantics import manifests
-from repository_api.settings import AUTHORED
+from repository_api.settings import AUTHORED, MANAGED
 from repository_api.models.files import scope
 from repository_api.models.files import is_sidecar
 from repository_api.generations import Generation
@@ -23,16 +23,21 @@ from hs_event_s3.celery_app import celery_app as app
 config = configure()
 
 
-s3 = boto3.client(
-    "s3",
-    **{
-        k.replace("aws_s3_endpoint_url", "endpoint_url"): v
-        for k, v in config["files"].items()
-        if k.startswith("aws_")
-    },
-)
+if MANAGED:
+    from repository_api.gcs import store
+
+    s3 = store()
+else:
+    s3 = boto3.client(
+        "s3",
+        **{
+            k.replace("aws_s3_endpoint_url", "endpoint_url"): v
+            for k, v in config["files"].items()
+            if k.startswith("aws_")
+        },
+    )
 catalog = MongoClient(
-    "mongodb://atlas:27017/?directConnection=true"
+    os.getenv("ATLAS_URI", "mongodb://atlas:27017/?directConnection=true")
 ).repository.discovery
 app.conf.update(include=[], task_acks_late=True, worker_prefetch_multiplier=1)
 retry = dict(
@@ -44,6 +49,8 @@ pending = redis.Redis.from_url(os.environ["CELERY_BROKER_URL"], decode_responses
 
 
 def changed(rid, token):
+    if MANAGED:
+        return
     if token:
         pending.sadd("dirty:" + rid, token)
     if pending.set("scheduled:" + rid, 1, nx=True, ex=600):
@@ -91,6 +98,10 @@ def raster(data):
 
 @app.task(name="hs_extract.tasks.extract_metadata", **retry)
 def extract(bucket, object_path, **event):
+    return extract_current(bucket, object_path, **event)
+
+
+def extract_current(bucket, object_path, **event):
     rid, _, name = object_path.partition("/")
     if not re.fullmatch(RID, rid):
         raise ValueError("Unknown resource key")
@@ -156,9 +167,11 @@ def extract(bucket, object_path, **event):
         )
     changed(
         rid,
-        scope(name.removeprefix("data/contents/"))
-        if bucket == DATA
-        else (None if name == AUTHORED else name.split("/")[2]),
+        (
+            scope(name.removeprefix("data/contents/"))
+            if bucket == DATA
+            else (None if name == AUTHORED else name.split("/")[2])
+        ),
     )
 
 
@@ -169,7 +182,10 @@ def sync(rid):
     dirty = pending.smembers("dirty:" + rid)
     response = requests.get("http://auth:8001/state/" + rid, timeout=5)
     response.raise_for_status()
-    state = response.json()
+    rebuild(rid, dirty, response.json(), started)
+
+
+def rebuild(rid, dirty, state, started, batch=None):
     now = datetime.now(timezone.utc).isoformat()
     generation = Generation(s3, rid, now)
     authored = dict(generation.resource)
@@ -197,12 +213,19 @@ def sync(rid):
         "hs:inventoryVersion": 1,
         "creativeWorkStatus": "Published" if state["published"] else "Private",
     }
-    latest = requests.get("http://auth:8001/state/" + rid, timeout=5)
-    latest.raise_for_status()
-    if state != latest.json():
-        raise ValueError("Lifecycle changed")
-    generation.promote(doc)
+    if not MANAGED:
+        latest = requests.get("http://auth:8001/state/" + rid, timeout=5)
+        latest.raise_for_status()
+        if state != latest.json():
+            raise ValueError("Lifecycle changed")
+    generation.promote(doc, batch=batch)
     indexed = monotonic()
+    project(rid, doc, generation, refs, extent, files, previous, delta)
+    if not MANAGED:
+        timings(rid, dirty, generation, started, indexed)
+
+
+def project(rid, doc, generation, refs, extent, files, previous=None, delta=True):
     old = catalog.find_one({"_id": rid}, {"generation": 1})
     card = {
         k: v
@@ -224,7 +247,7 @@ def sync(rid):
         raster=raster,
         firstAuthor=next(iter(people), ""),
         content_types=(["file"] if files else []) + (["GeoTIFF"] if raster else []),
-        generation=generation.id,
+        generation=doc["hs:generation"],
         fileCount=refs["files"]["count"],
         hasPart=[{"subjectOf": {"spatialCoverage": extent}}] if extent else [],
     )
@@ -247,6 +270,9 @@ def sync(rid):
             if k not in card and not k.startswith(("hs:", "prov:"))
         }
         catalog.update_one({"_id": rid}, {"$set": card, "$unset": stale})
+
+
+def timings(rid, dirty, generation, started, indexed):
     if dirty:
         pending.srem("dirty:" + rid, *dirty)
     pending.set(

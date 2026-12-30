@@ -220,6 +220,14 @@ async def proxy_s3_request(request: Request, full_path: str):
 
     logger.info(f"Access granted for user {username} to {action} on {authz_bucket}/{authz_prefix}")
 
+    if os.getenv("HS_GCS_DATA"):
+        from fastapi.concurrency import run_in_threadpool
+        from repository_api.gcs import handle
+        return await run_in_threadpool(
+            handle, method, authz_bucket, authz_prefix, headers, query_params, body,
+            getattr(request.state, "new_file_id", None), username, user_id,
+        )
+
     try:
         # Local MinIO can ignore If-Match on DELETE. Check only after authorization,
         # while the standalone gateway serializes mutations in this process.

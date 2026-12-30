@@ -67,7 +67,7 @@ def proxy_client(user, pk):
         raise HTTPException(404)
     return boto3.client(
         "s3",
-        endpoint_url="http://proxy:9000",
+        endpoint_url=os.getenv("HS_PROXY_URL", "http://proxy:9000"),
         **credentials(user, pk, internal=True),
         config=Config(
             s3={"addressing_style": "path"},

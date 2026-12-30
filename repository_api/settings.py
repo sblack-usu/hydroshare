@@ -2,7 +2,8 @@ from pathlib import Path
 import json
 import os
 
-LOCAL = "http://minio:9000"
+MANAGED = bool(os.getenv("HS_GCS_DATA"))
+LOCAL = "https://storage.googleapis.com" if MANAGED else "http://minio:9000"
 META = "repo-metadata"
 DATA = "repo-data"
 RID = "[a-f0-9]{32}"
@@ -31,8 +32,14 @@ def configure():
     config = {
         name: dict(
             bucket_name=bucket,
-            aws_access_key_id="repoadmin",
-            aws_secret_access_key=os.environ["STORE_KEY"],
+            **(
+                {}
+                if MANAGED
+                else dict(
+                    aws_access_key_id="repoadmin",
+                    aws_secret_access_key=os.environ["STORE_KEY"],
+                )
+            ),
             region="us-east-1",
             aws_s3_endpoint_url=LOCAL,
         )

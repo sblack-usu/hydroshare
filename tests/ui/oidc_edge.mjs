@@ -1,17 +1,18 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const base = "https://127.0.0.1:19768";
+const isolated = process.env.HS_RUN_TEST === "1";
+const base = isolated ? "https://127.0.0.1:19880" : "https://127.0.0.1:19768";
 const browser = await chromium.launch({
   executablePath: process.env.HEADLESS_CHROME,
 });
 const p = await browser.newPage({ ignoreHTTPSErrors: true });
 p.setDefaultTimeout(12000);
-const users = JSON.parse(readFileSync(process.env.ACCOUNT_PATH));
+const users = isolated ? {} : JSON.parse(readFileSync(process.env.ACCOUNT_PATH));
 try {
-  for (const username of ["sblack", "demo_brook", "signup"]) {
-    await p.goto(base);
-    await p.getByRole("button", { name: "Sign in", exact: true }).click();
+  for (const username of isolated ? ["signup"] : ["sblack", "demo_brook", "signup"]) {
+    await p.goto(base, {waitUntil: "networkidle"});
+    await p.getByRole("button", { name: /^sign in$/i }).click();
     await p.waitForURL(base + "/auth/realms/**");
     let name = username;
     if (username === "signup") {
@@ -39,8 +40,8 @@ try {
       name,
     );
     console.log("PASS", username);
-    await p.getByRole("button", { name: "Sign out" }).click();
-    await p.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    await p.getByRole("button", { name: /^sign out$/i }).click();
+    await p.getByRole("button", { name: /^sign in$/i }).waitFor();
   }
 } catch (e) {
   console.log(

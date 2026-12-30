@@ -14,6 +14,8 @@
 
 The [standalone trial](../../infra/checkpoint/COST.md) uses a Cloud Run entry point and an always-on VM with MinIO on a single zonal data disk. The web and S3 entry points scale to zero. Recovery testing falls outside the trial estimate.
 
+The [separate scientific candidate](../../infra/run/README.md) puts the API, UI, Keycloak and S3 proxy on Cloud Run services and Celery on a Cloud Run worker pool. GCS holds objects and pending extraction records. Private Cloud SQL hosts the repository and identity databases. The plan includes managed Redis and assumes hosted Atlas. Both sizes plan 52 additions with no changes or deletions. Local emulation exercised signed file operations, revocation, GeoTIFF processing, replay, search and mock publication. Cloud operation, migration and rollback remain unverified. The [gross model](../../infra/checkpoint/COST.md#cloud-run-candidate) estimates $115/$323 monthly, above the low review threshold even before overlap. This staging work is separate from the existing trial estimate.
+
 ## Demonstrated locally
 
 - A fresh instance owns its identities. The existing SQLite trial retains six application tables for resource identity, lifecycle, user and group privileges, group settings and membership requests, plus eight framework tables. The reduced BaseResource combines only selected upstream BaseResource and ResourceAccess fields. The separate [native PostgreSQL overlay](../standalone/COMPATIBILITY.md) directly uses 12 retained tables, including both page and resource identities, six access-control tables and four auth tables. Both profiles passed synthetic read/write and browser tests without compatibility views. The scientific cloud trial remains on its original schema.

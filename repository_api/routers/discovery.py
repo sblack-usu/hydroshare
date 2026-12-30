@@ -1,5 +1,6 @@
 """Atlas-backed endpoints for the HydroShare Discover SPA."""
 
+import os
 import re
 from typing import Literal
 
@@ -82,7 +83,7 @@ def projection(row):
 
 router = APIRouter()
 catalog = MongoClient(
-    "mongodb://atlas:27017/?directConnection=true"
+    os.getenv("ATLAS_URI", "mongodb://atlas:27017/?directConnection=true")
 ).repository.discovery
 
 

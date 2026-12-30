@@ -23,9 +23,15 @@ SECURE = ORIGIN.startswith("https://")
 CALLBACK = ORIGIN + "/api/oidc/callback"
 ISSUER = (ORIGIN if SECURE else "http://localhost:19683") + "/auth/realms/river"
 PUBLIC = ISSUER + "/protocol/openid-connect/"
-INTERNAL = "http://keycloak:8080/auth/realms/river/protocol/openid-connect/"
+INTERNAL = (
+    os.getenv("KC_INTERNAL", "http://keycloak:8080")
+    + "/auth/realms/river/protocol/openid-connect/"
+)
 CLIENT = "repository"
-cache = redis.Redis(host="redis", db=4, decode_responses=True)
+cache = redis.Redis.from_url(
+    os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0").rsplit("/", 1)[0] + "/4",
+    decode_responses=True,
+)
 keys = jwt.PyJWKClient(INTERNAL + "certs", timeout=5)
 
 
@@ -186,17 +192,19 @@ def logout(request: Request):
     require(request.headers.get("origin") == ORIGIN)
     data = cache.getdel("login:" + request.cookies.get("river_session", ""))
     response = RedirectResponse(
-        PUBLIC
-        + "logout?"
-        + urlencode(
-            dict(
-                client_id=CLIENT,
-                id_token_hint=json.loads(data)["hint"],
-                post_logout_redirect_uri=ORIGIN + "/",
+        (
+            PUBLIC
+            + "logout?"
+            + urlencode(
+                dict(
+                    client_id=CLIENT,
+                    id_token_hint=json.loads(data)["hint"],
+                    post_logout_redirect_uri=ORIGIN + "/",
+                )
             )
-        )
-        if data
-        else "/",
+            if data
+            else "/"
+        ),
         303,
     )
     response.delete_cookie("river_session")

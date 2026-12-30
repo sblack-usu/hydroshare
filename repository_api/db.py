@@ -11,22 +11,28 @@ settings.configure(
         "django.contrib.contenttypes",
         "hs_access_control",
     ],
-    DATABASES={
-        "default": dict(
-            ENGINE="django.db.backends.postgresql",
-            HOST="postgres",
-            NAME="repository",
-            USER="postgres",
-            PASSWORD=os.environ["PG_KEY"],
-        )
-    }
-    if NATIVE
-    else {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": "/db/repository.sqlite3",
+    DATABASES=(
+        {
+            "default": dict(
+                ENGINE="django.db.backends.postgresql",
+                HOST=os.getenv("PG_HOST", "postgres"),
+                OPTIONS={
+                    "sslmode": os.getenv("PG_SSLMODE", "prefer"),
+                    "connect_timeout": 5,
+                },
+                NAME="repository",
+                USER=os.getenv("PG_USER", "postgres"),
+                PASSWORD=os.environ["PG_KEY"],
+            )
         }
-    },
+        if NATIVE
+        else {
+            "default": {
+                "ENGINE": "django.db.backends.sqlite3",
+                "NAME": "/db/repository.sqlite3",
+            }
+        }
+    ),
     SECRET_KEY=os.environ["SIGN_KEY"],
     DEFAULT_AUTO_FIELD="django.db.models.AutoField",
 )
