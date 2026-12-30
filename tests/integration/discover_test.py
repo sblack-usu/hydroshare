@@ -14,7 +14,10 @@ doc = {
     "contributor": [{"name": "Alex Chen"}],
     "keywords": ["terrain", token],
     "funding": [{"name": "Elevation survey", "funder": {"name": "Mountain Institute"}}],
-    "relation": [{"name": "Related field notes", "url": "https://example.org/survey"}],
+    "relation": [
+        {"name": "Related field notes", "url": "https://example.org/survey"},
+        {"name": "This resource updates and replaces a previous version", "url": "https://example.org/previous"},
+    ],
     "additionalProperty": [{"name": "Station", "value": "Upper reach"}],
     "temporalCoverage": {
         "startDate": "2020-01-01T00:00:00Z",

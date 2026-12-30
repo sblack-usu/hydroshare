@@ -1,29 +1,46 @@
+<!--
+  Ported from the HydroShare repository (https://github.com/hydroshare/hydroshare):
+  discovery-atlas/frontend/src/components/landing-page/cd.author-profile.vue,
+  6016-dedicated-landing-page 670ce676d.
+-->
+<script setup lang="ts">
+import { computed } from 'vue'
+import { listIdentifiers } from '../../archive/identifiers'
+import { safeUrl } from '../../archive/format'
+import type { ICreator } from '../../archive/types'
+
+const props = defineProps<{ creator: ICreator }>()
+
+const isOrganization = computed(() => props.creator['@type'] === 'Organization')
+const identifiers = computed(() => listIdentifiers(props.creator.identifier))
+const affiliationUrl = computed(() => safeUrl(props.creator.affiliation?.url))
+const website = computed(() => safeUrl(props.creator.url))
+const hasActions = computed(() => Boolean(props.creator.email || website.value))
+</script>
+
 <template>
   <v-menu offset-y :close-on-content-click="false" class="d-inline">
-    <template v-slot:activator="{ props: activatorProps }">
-      <span
-        class="mr-2 cursor-pointer"
-        v-bind="activatorProps"
-      >
+    <template #activator="{ props: activatorProps }">
+      <button type="button" class="mr-2 cursor-pointer" v-bind="activatorProps">
         <span class="d-inline-block">
           {{ creator.name }}
-          <v-icon small>mdi-menu-down</v-icon>
+          <v-icon size="small">mdi-menu-down</v-icon>
         </span>
-      </span>
+      </button>
     </template>
 
     <v-card class="profile-card" min-width="300" max-width="360">
-      <div class="profile-banner"></div>
+      <div class="profile-banner" />
       <div class="profile-header">
         <v-avatar size="72" color="grey-lighten-3" class="profile-avatar">
           <v-icon size="48" color="grey-darken-1">
-            {{ isOrganization ? "mdi-domain" : "mdi-account" }}
+            {{ isOrganization ? 'mdi-domain' : 'mdi-account' }}
           </v-icon>
         </v-avatar>
         <div class="profile-identity">
           <div class="profile-name">{{ creator.name }}</div>
           <div class="profile-title text-medium-emphasis">
-            {{ isOrganization ? "Organization" : "Author" }}
+            {{ isOrganization ? 'Organization' : 'Author' }}
           </div>
         </div>
       </div>
@@ -34,8 +51,8 @@
       >
         <div v-if="creator.affiliation?.name" class="profile-row">
           <v-icon size="16" class="profile-row-icon">mdi-domain</v-icon>
-          <span v-if="webLink(creator.affiliation.url)">
-            <a :href="creator.affiliation.url" target="_blank" rel="noopener">
+          <span v-if="affiliationUrl">
+            <a :href="affiliationUrl" target="_blank" rel="noopener">
               {{ creator.affiliation.name }}
             </a>
           </span>
@@ -47,29 +64,29 @@
         </div>
       </v-card-text>
 
-      <v-divider v-if="identifierList.length" />
+      <v-divider v-if="identifiers.length" />
 
-      <v-card-text v-if="identifierList.length" class="py-3">
+      <v-card-text v-if="identifiers.length" class="py-3">
         <div class="profile-section-label">External Profiles</div>
         <div class="d-flex flex-wrap align-center" style="gap: 0.5rem">
           <a
-            v-for="ident of identifierList"
-            :key="ident.key"
-            :href="ident.url"
+            v-for="identifier of identifiers"
+            :key="identifier.key"
+            :href="identifier.url"
             target="_blank"
             rel="noopener"
             class="identifier-link"
-            :title="ident.attrs ? ident.attrs.title : ident.key"
+            :title="identifier.attrs ? identifier.attrs.title : identifier.key"
           >
             <img
-              v-if="ident.attrs"
-              :src="ident.attrs.src"
-              :alt="ident.attrs.title"
+              v-if="identifier.attrs"
+              :src="identifier.attrs.src"
+              :alt="identifier.attrs.title"
               class="identifier-icon"
             />
             <span v-else class="identifier-fallback">
               <v-icon size="18">mdi-link-variant</v-icon>
-              {{ ident.key }}
+              {{ identifier.key }}
             </span>
           </a>
         </div>
@@ -89,19 +106,8 @@
         </v-btn>
         <v-spacer />
         <v-btn
-          v-if="profileLink"
-          :href="profileLink"
-          target="_blank"
-          rel="noopener"
-          size="small"
-          variant="flat"
-          color="primary"
-        >
-          Profile
-        </v-btn>
-        <v-btn
-          v-else-if="webLink(creator.url)"
-          :href="creator.url"
+          v-if="website"
+          :href="website"
           target="_blank"
           rel="noopener"
           size="small"
@@ -115,51 +121,16 @@
   </v-menu>
 </template>
 
-<script setup lang="ts">
-const webLink=(s:string)=>/^https?:\/\//i.test(s||"");
-import { listIdentifiers, personIdentifiersToRecord, IdentifierItem } from "./identifier-attrs";
-
-const props = withDefaults(
-  defineProps<{
-    creator: any;
-    profileLink?: string | null;
-    identifiers?: Record<string, string>;
-  }>(),
-  {
-    profileLink: null,
-    identifiers: () => ({}),
-  },
-);
-
-const isOrganization = computed<boolean>(
-  () => props.creator?.type === "Organization",
-);
-
-const identifierList = computed<IdentifierItem[]>(() => {
-  // Side-channel identifiers (from cached_metadata.creators) are the primary
-  // source; fall back to the schema.org `identifier` field — an array of
-  // PersonIdentifier objects (propertyID + value) — when name-matching
-  // missed in the parent.
-  const list = listIdentifiers(props.identifiers);
-  if (list.length === 0 && Array.isArray(props.creator?.identifier)) {
-    return listIdentifiers(personIdentifiersToRecord(props.creator.identifier));
-  }
-  return list;
-});
-
-const hasActions = computed<boolean>(() =>
-  Boolean(props.creator?.email || props.creator?.url || props.profileLink),
-);
-</script>
-
 <style lang="scss" scoped>
-@import "./profile-card.scss";
+@use './author-profile.scss';
 
 .identifier-link {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
-  transition: transform 0.12s ease, filter 0.12s ease;
+  transition:
+    transform 0.12s ease,
+    filter 0.12s ease;
 }
 
 .identifier-link:hover {

@@ -14,6 +14,11 @@
         <v-alert v-else-if="error" type="warning" class="mb-4">{{ error }}</v-alert>
         <v-skeleton-loader v-if="!data && !error && !accessRequired" type="card" />
         <template v-if="data">
+          <v-alert v-for="alert in versionAlerts" :key="alert.key" type="info" variant="tonal" class="mb-4">
+            {{ alert.intro }}
+            <a v-if="alert.link.resourceId" :href="'/resource-v2/' + alert.link.resourceId">View resource</a>
+            <a v-else :href="safeUrl(alert.link.url) ?? undefined" target="_blank" rel="noopener noreferrer">View reference</a>
+          </v-alert>
           <div id="overview" class="resource-header mb-6">
             <h1 class="text-h5 font-weight-bold flex-grow-1 ma-0 mb-2">
               {{ data.name }}
@@ -199,7 +204,7 @@
                         </template>
                         <div v-bind="infoLabelAttr">Storage:</div>
                         <div v-bind="infoValueAttr">
-                          MinIO
+                          S3-compatible storage
                         </div>
                         <div v-bind="infoLabelAttr">Metadata:</div>
                         <div v-bind="infoValueAttr">
@@ -446,23 +451,6 @@
                           </td>
                         </tr>
                         <tr
-                          v-for="(part, index) in data.hasPart?.filter(
-                            (p) => p.url,
-                          )"
-                          :key="`hp-${index}`"
-                        >
-                          <td class="relation-label">Has part</td>
-                          <td class="relation-url">
-                            <a
-                              v-if="safeWeb(part.url)"
-                              :href="part.url"
-                              rel="noreferrer"
-                              >{{ part.url }}</a
-                            >
-                          </td>
-                        </tr>
-
-                        <tr
                           v-for="(part, index) in data.isPartOf?.filter(
                             (p) => p.url,
                           )"
@@ -533,7 +521,8 @@
                 </section>
               </div>
             </div>
-            <div v-else-if="hasSidebar" class="sidebar break-word">
+            <div v-else class="sidebar break-word">
+              <ResourceCitation :data="data" :rid="rid" />
               <div>
                 <v-card
                   v-if="data.keywords?.length"
@@ -590,13 +579,13 @@
                       </div>
                     </template>
                     <v-divider style="flex: none"></v-divider>
-                    <v-expansion-panels accordion flat>
+                    <v-expansion-panels v-if="hasSpatialFeatures" accordion flat>
                       <v-expansion-panel>
                         <v-expansion-panel-title color="text-overline">
                           Extent
                         </v-expansion-panel-title>
                         <v-expansion-panel-text>
-                          <v-card-text v-if="spatialGeoType == 'GeoShape'">
+                          <v-card-text v-if="boxCoordinates">
                             <v-row class="align-start">
                               <v-col cols="12" class="dataset-info pa-0">
                                 <div v-bind="infoLabelAttr">
@@ -627,7 +616,7 @@
                             </v-row>
                           </v-card-text>
                           <v-card-text
-                            v-if="spatialGeoType == 'GeoCoordinates'"
+                            v-if="spatial?.kind === 'point'"
                           >
                             <v-row class="align-start">
                               <v-col cols="12" class="dataset-info">
@@ -739,6 +728,10 @@
 import { ref, onMounted, computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import { CzForm, CzFileExplorer } from "@cznethub/cznet-vue-core";
+import ResourceCitation from "./resource-citation.vue"
+import { findVersionLinks } from "../../archive/relations"
+import { safeUrl, getStatusColor, parseDate } from "../../archive/format"
+import { parseSpatialCoverage, getBoxLimits, previewBox } from "../../archive/spatial-coverage"
 import CdAuthorProfile from "./cd.author-profile.vue";
 import isEqual from "lodash.isequal";
 import SaveButton from "./cd.save-button.vue";
@@ -1235,16 +1228,21 @@ async function signIn() {
 }
 async function loadRecord(){
   const row=await get(api+"/summary")
-  row.inventoryLinks=row.subjectOf.slice(0,2)
-  row.subjectOf=row.subjectOf.slice(2)
+  // Only the two system slots are trusted as generation-pinned indexes.
+  const subjects = row.subjectOf ?? []
+  row.inventoryLinks = subjects.slice(0, 2).filter((item: any) =>
+    item["@type"] === "MediaObject" && item["hs:indexDigest"] &&
+    ["files", "types"].includes(item["hs:kind"]))
+  row.subjectOf = subjects.filter((item: any) =>
+    !item["hs:kind"] && (item.url || item.description || item.name))
   row.pilotEditable=["owner","edit"].includes(role.value)&&row.creativeWorkStatus!=="Published"
   row.creativeWorkStatus={name:row.creativeWorkStatus}
   if(typeof row.creator==="string")row.creator=[{name:row.creator}]
   if(!row.spatialCoverage){
     const extent=row["hs:preview"]
-    if(extent?.geo?.box){
-      const [s,w,n,e]=extent.geo.box.split(" ")
-      row.spatialCoverage={...extent,geo:{"@type":"GeoShape",box:[n,e,s,w].join(" ")}}
+    const box = previewBox(extent?.geo?.box)
+    if (box) {
+      row.spatialCoverage = { ...extent, geo: { "@type": "GeoShape", box } }
     }
   }
   return row
@@ -1274,6 +1272,22 @@ import CdSpatialCoverageMap from "../search-results/cd.spatial-coverage-map.vue"
 import { contentTypeLogos } from "@/constants";
 
 const fileCount = ref<number | null>(null);
+// Newer and older versions, from the relations.
+const versionAlerts = computed(() => {
+  const links = findVersionLinks(data.value?.relation)
+  return [
+    links.replacedBy && {
+      key: 'replaced-by',
+      intro: 'A newer version replaces this resource.',
+      link: links.replacedBy,
+    },
+    links.versionOf && {
+      key: 'version-of',
+      intro: 'This resource replaces an older version.',
+      link: links.versionOf,
+    },
+  ].filter(alert => alert !== null).filter(alert => alert.link.resourceId || safeUrl(alert.link.url))
+})
 const tocItems = computed(() => {
   const d = data.value;
   const items = [
@@ -1299,6 +1313,7 @@ const tocItems = computed(() => {
     if (d.relation?.length || d.subjectOf?.length)
       items.push({ text: "Related Resources", to: "#related" });
     items.push({ text: "Additional Metadata", to: "#additional" });
+    items.push({ text: "How to cite", to: "#citation" });
     if (d.keywords?.length)
       items.push({ text: "Subject Keywords", to: "#subject" });
     if (hasSpatialFeatures.value || d.spatialCoverage?.name)
@@ -1312,33 +1327,9 @@ const tocItems = computed(() => {
 function scrollToSection(hash: string) {
   if (hash) document.querySelector(hash)?.scrollIntoView();
 }
-const spatialGeoType = computed(
-  () =>
-    data.value?.spatialCoverage?.geo?.["@type"] ||
-    data.value?.spatialCoverage?.geo?.type,
-);
-const hasSpatialFeatures = computed(() =>
-  ["GeoCoordinates", "GeoShape"].includes(spatialGeoType.value),
-);
-const hasSidebar = computed(
-  () =>
-    data.value.keywords?.length ||
-    data.value.spatialCoverage ||
-    data.value.temporalCoverage ||
-    data.value.license,
-);
-const boxCoordinates = computed(() => {
-  const extents = data.value.spatialCoverage.geo.box
-    .trim()
-    .split(" ")
-    .map((n: string) => +n);
-  return {
-    north: extents[0],
-    east: extents[1],
-    south: extents[2],
-    west: extents[3],
-  };
-});
+const spatial = computed(() => parseSpatialCoverage(data.value?.spatialCoverage?.geo))
+const hasSpatialFeatures = computed(() => !!spatial.value)
+const boxCoordinates = computed(() => spatial.value?.kind === 'box' ? getBoxLimits(spatial.value) : null)
 const safeWeb = (value: unknown) =>
   typeof value === "string" && /^https?:\/\//i.test(value);
 const infoLabelAttr = {
@@ -1351,39 +1342,6 @@ const infoValueAttr = {
 const headingAttr = {
   class: "section-heading text-subtitle-1 font-weight-bold text-uppercase mb-3",
 };
-function getStatusColor(status?: string | null): string {
-  switch ((status || "").toLowerCase()) {
-    case "private":
-      return "#d9534f";
-    case "discoverable":
-      return "#f0ad4e";
-    case "public":
-      return "#5cb85c";
-    case "published":
-      return "#4bb5c1";
-    default:
-      return "grey-darken-1";
-  }
-}
-
-/**
- * Long-form date for display, e.g. "July 23, 2026".
- *
- * Returns "" for a missing value and echoes the raw string for an
- * unparseable one. The landing page's previous copy did neither, so an
- * absent `dateCreated` rendered the literal text "Invalid Date".
- */
-function parseDate(value?: string | null): string {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString("default", {
-    timeZone:"UTC",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-}
 </script>
 <style lang="scss" scoped>
 .details-card {

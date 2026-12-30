@@ -6,10 +6,15 @@ const p=await browser.newPage({httpCredentials:{username:"asdf",password:"asdf",
 const errors=[]
 p.on("pageerror",e=>{console.log(e.message);errors.push(e.message)})
 p.on("response",r=>{if(r.status()>=400)console.log(r.status(),r.url())})
-p.setDefaultTimeout(7000)
+p.setDefaultTimeout(20000)
 const button=name=>p.getByRole('button',{name,exact:true}).first().click()
 const shot=async name=>p.screenshot({path:'/tmp/hsds'+name+'.png'})
 try{
+ // Keep the test offline and leave the operator's clipboard untouched.
+ await p.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort())
+ await p.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+   value: { writeText: async text => { window.copiedText = text } }
+ }))
  await p.goto(base+'/api/session?require=true')
  await p.goto(base+'/')
  const config=await (await p.request.get(base+'/api/config')).json()
@@ -35,11 +40,36 @@ try{
  await p.waitForLoadState("networkidle")
  assert.equal(new URL(p.url()).searchParams.get("ct"),science?"GeoTIFF":"file")
  await shot("filters")
+ await p.locator("tr").filter({has: hit}).locator("button:has(.mdi-chevron-down)").first().click()
+ await p.locator(".leaflet-container").first().waitFor()
+ await p.getByLabel("Recenter",{exact:true}).first().click()
+ await shot("expanded")
  const calls=[]
  p.on("request",r=>calls.push(new URL(r.url()).pathname))
  await p.goto(base+'/resource-v2/'+rid)
  await p.getByText("Ada Rivera",{exact:true}).first().waitFor()
  await p.locator('.leaflet-container').first().waitFor()
+ await p.getByRole("button",{name:"Ada Rivera"}).first().click()
+ await p.locator(".profile-card .profile-name").filter({hasText:"Ada Rivera"}).first().waitFor()
+ await p.keyboard.press("Escape")
+ await p.getByLabel("Recenter",{exact:true}).first().click()
+ if(science){
+   const summary=await (await p.request.get(base+"/api/resources/"+rid+"/summary")).json()
+   const [south,west,north,east]=summary["hs:preview"].geo.box.split(/\s+/).map(Number)
+   await p.locator("#spatial").getByText("Extent",{exact:true}).click()
+   for(const [label,value] of Object.entries({"North Latitude":north,"East Longitude":east,"South Latitude":south,"West Longitude":west})){
+     const field=p.locator("#spatial").getByText(label+":",{exact:true})
+     await field.waitFor()
+     assert.equal(await field.evaluate(el=>el.nextElementSibling.textContent.trim()),value+"°")
+   }
+ }
+ await button("Copy citation")
+ await p.getByText("Copied",{exact:true}).waitFor()
+ const citation=await p.evaluate(()=>window.copiedText)
+ assert.ok(citation.includes("Ada Rivera") && citation.includes(token) && citation.endsWith(base+"/resource-v2/"+rid))
+ assert.equal(await p.locator(".v-alert a").first().getAttribute("href"),"https://example.org/previous")
+ assert.equal(await p.locator("#related a").count(),2)
+ assert.equal(await p.locator('a[href*="/inventory/"][href*="?generation="]').count(),2)
  await p.locator('.file-detail summary').first().click()
  await p.getByText("SHA-256",{exact:true}).first().waitFor()
  assert.ok(calls.some(x=>x.endsWith("/summary")) && calls.some(x=>x.includes("/parts/")))
@@ -61,7 +91,14 @@ try{
  assert.equal(record.additionalProperty[0].value,"Upper reach")
  assert.equal(record.relation[0].name,"Related field notes")
  const filename="note"+Date.now()+".txt"
- await p.locator(".cz-upload-drop-area input[type=file]").first().setInputFiles({name:filename,mimeType:"text/plain",buffer:Buffer.from("local demo")})
+ await button("Upload files")
+ await p.locator(".uppy-Dashboard input[type=file][multiple]").first().setInputFiles({name:filename,mimeType:"text/plain",buffer:Buffer.from("local demo")})
+ const [accepted]=await Promise.all([
+   p.waitForResponse(r=>r.request().method()==="PUT" && r.url().endsWith("/files/"+filename),{timeout:45000}),
+   p.locator(".uppy-StatusBar-actionBtn--upload").first().click(),
+ ])
+ assert.equal(accepted.status(),202)
+ await p.locator(".uppy-StatusBar-actionBtn--done, .uppy-Dashboard-close").first().click()
  await p.getByText(filename,{exact:true}).first().waitFor()
  assert.equal(await (await p.request.get(base+"/api/resources/"+rid+"/files/"+filename)).text(),"local demo")
  await button("Manage access")

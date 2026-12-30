@@ -200,8 +200,8 @@
                   <td class="d-table-cell" colspan="6">
                     <v-card class="mx-4" flat>
                       <v-card-text>
-                        <div class="d-flex gap-2">
-                          <div class="flex-grow-1">
+                        <div class="d-flex flex-column flex-md-row gap-2">
+                          <div class="flex-grow-1" style="min-width: 0">
                             <!-- CREATORS -->
                             <div class="d-flex">
                               <b class="flex-shrink-0">Author(s)</b>:
@@ -307,7 +307,7 @@
                             </p> -->
                           </div>
 
-                          <div v-if="hasSpatialFeatures(item)">
+                          <div v-if="hasSpatialFeatures(item)" class="result-coverage">
                             <div class="mb-4">
                               <cd-spatial-coverage-map
                                 :feature="item.spatialCoverage"
@@ -382,6 +382,7 @@ import {
 } from "@/constants";
 import { sameRouteNavigationErrorHandler } from "@/constants";
 import { formatDate } from "@/util";
+import { parseSpatialCoverage } from "../../archive/spatial-coverage";
 import CdSpatialCoverageMap from "@/components/search-results/cd.spatial-coverage-map.vue";
 import CdSearch from "@/components/search/cd.search.vue";
 import SearchResults from "@/models/search-results.model";
@@ -884,13 +885,19 @@ class CdSearchResults extends Vue {
   }
 
   public hasSpatialFeatures(result: IResult): boolean {
-    return !!result.spatialCoverage;
+    return !!parseSpatialCoverage(result.spatialCoverage);
   }
 }
 export default toNative(CdSearchResults);
 </script>
 
 <style lang="scss" scoped>
+.result-coverage {
+  width: min(100%, 25rem);
+  flex-shrink: 0;
+  @media (min-width: 960px) { width: min(46%, 25rem); }
+}
+
 :deep(.v-table tr.v-data-table__tr:nth-of-type(even) td) {
   background: #f7f7f7;
   &.isSorted {
