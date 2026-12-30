@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 : "${HEADLESS_CHROME:?Set HEADLESS_CHROME to a Chromium executable}"
 test "${DOI_MODE:-mock}" = mock
 docker compose exec -T api python tests/unit/test_doi.py
+docker compose exec -T api python tests/unit/test_fold_groups.py
 docker compose exec -T worker python tests/unit/test_generations.py
 docker compose exec -T api python tests/integration/test_publication.py
 for check in acceptance group_test file_test membership_test; do

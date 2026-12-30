@@ -114,6 +114,13 @@ class GroupAccess(models.Model):
         Group, on_delete=models.CASCADE, related_name="gaccess"
     )
     active = models.BooleanField(default=True)
+    description = models.TextField(default="")
+    purpose = models.TextField(default="")
+    discoverable = models.BooleanField(default=False)
+    public = models.BooleanField(default=False)
+    shareable = models.BooleanField(default=True)
+    auto_approve = models.BooleanField(default=False)
+    requires_explanation = models.BooleanField(default=False)
 
 
 class UserGroupPrivilege(PrivilegeBase):
@@ -206,19 +213,6 @@ class GroupResourcePrivilege(PrivilegeBase):
 
     class Meta:
         unique_together = ("group", "resource")
-
-
-class GroupPolicy(models.Model):
-    """Additional GroupAccess fields kept separate for existing SQLite volumes."""
-
-    group = models.OneToOneField(Group, on_delete=models.CASCADE, related_name="policy")
-    description = models.TextField(default="")
-    purpose = models.TextField(default="")
-    discoverable = models.BooleanField(default=False)
-    public = models.BooleanField(default=False)
-    shareable = models.BooleanField(default=True)
-    auto_approve = models.BooleanField(default=False)
-    requires_explanation = models.BooleanField(default=False)
 
 
 # (Revised Sept 17, 2021)

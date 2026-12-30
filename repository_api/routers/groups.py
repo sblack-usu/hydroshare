@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from hs_access_control.models import (
     GroupAccess,
-    GroupPolicy,
 )
 from hs_access_control.models import GroupMembershipRequest as Pending
 from hs_access_control.models import UserGroupPrivilege as Membership
@@ -32,7 +31,7 @@ def visible(user):
         Group.objects.filter(gaccess__active=True)
         .filter(
             Q(g2ugp__user=user)
-            | Q(policy__discoverable=True)
+            | Q(gaccess__discoverable=True)
             | Q(g2gmrequest__invitation_to=user, g2gmrequest__redeemed=False)
         )
         .distinct()
@@ -49,10 +48,6 @@ def load(gid, user, write=False):
     return g
 
 
-def policy(g):
-    return getattr(g, "policy", None) or GroupPolicy(group=g)
-
-
 def level(g, user):
     return Membership.get_privilege(group=g, user=user)
 
@@ -67,7 +62,7 @@ def conflict(message):
 
 
 def summary(g, user):
-    p = policy(g)
+    p = g.gaccess
     pending = g.g2gmrequest.filter(redeemed=False)
     return dict(
         id=g.id,
@@ -87,7 +82,7 @@ def summary(g, user):
 
 def detail(g, user):
     info = summary(g, user)
-    p = policy(g)
+    p = g.gaccess
     members = None
     if p.public or info["role"]:
         members = [
@@ -124,18 +119,19 @@ def detail(g, user):
 
 
 def settings(g, body):
-    GroupPolicy.objects.update_or_create(
-        group=g,
-        defaults={
-            "description": body.description,
-            "purpose": body.purpose,
-            "public": body.privacy == "public",
-            "discoverable": body.privacy != "private",
-            "auto_approve": body.auto_approve and body.privacy != "private",
-            "requires_explanation": body.requires_explanation,
-            "shareable": body.shareable,
-        },
-    )
+    access = g.gaccess
+    fields = {
+        "description": body.description,
+        "purpose": body.purpose,
+        "public": body.privacy == "public",
+        "discoverable": body.privacy != "private",
+        "auto_approve": body.auto_approve and body.privacy != "private",
+        "requires_explanation": body.requires_explanation,
+        "shareable": body.shareable,
+    }
+    for key, value in fields.items():
+        setattr(access, key, value)
+    access.save(update_fields=list(fields))
     if body.privacy == "private":
         g.g2gmrequest.filter(invitation_to=None, redeemed=False).update(redeemed=True)
 
@@ -196,7 +192,7 @@ def configure_group(gid: int, body: Settings, user=Depends(member)):
 def join_group(gid: int, body: Join, user=Depends(member)):
     """Use {} for self-service membership. Owners may invite one active local user by ID. No emails."""
     g = load(gid, user, True)
-    p = policy(g)
+    p = g.gaccess
     target = user
     if body.invite:
         require(level(g, user) == PC.OWNER)
@@ -270,13 +266,13 @@ def change(gid, uid, user, new):
     require(
         actor == PC.OWNER
         or user.pk == uid
-        or (actor == PC.CHANGE and new == PC.CHANGE and policy(g).shareable)
+        or (actor == PC.CHANGE and new == PC.CHANGE and g.gaccess.shareable)
     )
     if not row:
         raise HTTPException(404, "Membership unavailable")
     old = row.privilege
     if actor != PC.OWNER and new != PC.NONE:
-        require(policy(g).shareable and actor <= new and (uid == user.pk or old > new))
+        require(g.gaccess.shareable and actor <= new and (uid == user.pk or old > new))
     if old == PC.OWNER and new != PC.OWNER:
         if (
             not g.g2ugp.filter(privilege=PC.OWNER, user__is_active=True)

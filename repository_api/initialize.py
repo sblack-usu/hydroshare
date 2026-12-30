@@ -1,3 +1,5 @@
+from repository_api.fold_groups import upgrade
+from django.conf import settings
 from repository_api.db import User, PC, Resource
 from django.contrib.auth.models import Group
 from hs_access_control.models import GroupAccess, UserGroupPrivilege
@@ -40,6 +42,7 @@ if not list(db.discovery.list_search_indexes("fuzzy_search")):
     )
 
 
+upgrade(Path(settings.DATABASES["default"]["NAME"]))
 call_command("migrate", run_syncdb=True, interactive=False)
 if os.environ.get("LOCAL_LOOPBACK_DEMO") != "1" or os.getenv("K_SERVICE"):
     raise RuntimeError("Demo bootstrap requires local loopback Compose")
