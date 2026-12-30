@@ -1,6 +1,6 @@
 # 3.1.3 Architecture checkpoint · independent repository
 
-**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Use the running scientific trial as a baseline for the [Cloud Run and GCS candidate](../../infra/run/README.md). The candidate has passed local checks and awaits deployment approval. Production savings, resilience and upgrade compatibility remain open.
+**Recommendation.** Proceed with a time-limited evaluation of a standalone repository. Keep the single VM and both Cloud Run gateways. The scientific pilot stores files and metadata in MinIO. [Native GCS storage](../../infra/checkpoint/VM-GCS.md) is proposed for separate testing. Production savings, resilience and upgrade compatibility remain open.
 
 ## Progress against refactor objectives
 
@@ -12,7 +12,7 @@
 | (b) Reduce the development-mode architecture cost penalty | HydroShare 4.0 moved Django, the S3 authorization proxy and Celery to Cloud Run for usage-based scaling. Dedicated GKE application clusters, MinIO and Redpanda were retired. Historical savings are documented. The current development-to-production cost ratio remains unmeasured. |
 | (c) Tiered data protection | GCS bucket lifecycle policies and Autoclass support storage tiering through Archive. Use the archive-only proof to inform retention, backup and redundancy by data value. Recovery policies may need reevaluation. |
 
-**Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$62/month low** and **$252/month higher** in Iowa. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
+**Independent trial costs.** The [list-price model](../../infra/checkpoint/COST.md) estimates **$64/month low** and **$255/month higher** for the proposed VM with GCS in Iowa. The earlier MinIO estimate was $62/$252 with different disk allowances. Compare actual spend with the discussion targets of under $100 and around $300. These scenarios cannot establish savings in existing environments. [Evidence and gaps by objective](architecture-checkpoint-assessment.md#progress-against-refactor-objectives).
 
 ## Evaluating repository approaches
 
