@@ -134,7 +134,7 @@ resource "google_compute_disk" "data" {
   name   = "${local.name}-data"
   type   = "pd-balanced"
   zone   = local.zone
-  size   = var.size == "low" ? 50 : 250
+  size   = var.state_gib
   labels = local.labels
   lifecycle { prevent_destroy = true }
 }
@@ -175,8 +175,9 @@ resource "google_compute_instance" "state" {
     secret     = var.secret_id
     version    = var.secret_version
     bucket     = google_storage_bucket.code.name
-    object     = google_storage_bucket_object.current.name
-    sha        = local.sha
+    object     = var.vm_release == "" ? google_storage_bucket_object.current.name : google_storage_bucket_object.vm_release[0].name
+    sha        = var.vm_release == "" ? local.sha : var.vm_release
+    use_gcs    = var.vm_release != ""
   })
   depends_on = [google_storage_bucket_iam_member.reader, google_secret_manager_secret_iam_member.configuration]
 }

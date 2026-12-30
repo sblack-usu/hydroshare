@@ -26,7 +26,7 @@ app.conf.beat_schedule = {
 @app.task(name="repository.scan", ignore_result=True)
 def scan():
     seen = set()
-    for item in store().buckets[PENDING].list_blobs():
+    for item in store().markers(""):
         rid = item.name.split("/")[0]
         if rid not in seen and re.fullmatch(RID, rid):
             seen.add(rid)
@@ -59,14 +59,17 @@ def reconcile(rid):
     if not obj or obj.doi == "pending":
         raise ValueError("Resource unavailable")
     root = rid + "/"
-    markers = list(store().buckets[PENDING].list_blobs(prefix=root))
+    markers = list(store().markers(root))
     if not markers:
         return
     state = {"published": obj.published, "doi": obj.doi if obj.published else ""}
     dirty = set()
     inputs = []
     for marker in markers:
-        path = marker.download_as_bytes(if_generation_match=marker.generation).decode()
+        item = store().get_object(Bucket=PENDING, Key=marker.name)
+        if item["generation"] != marker.generation:
+            raise ValueError("Intent changed")
+        path = item["Body"].read().decode()
         bucket, resource, name = path.split("/", 2)
         if (
             resource != rid
@@ -101,4 +104,4 @@ def reconcile(rid):
             jobs.extract_current(bucket, key, **event)
         jobs.rebuild(rid, dirty, state, started, batch)
     for marker in markers:
-        marker.delete(if_generation_match=marker.generation)
+        store().ack(marker)

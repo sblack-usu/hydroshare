@@ -1,0 +1,32 @@
+x-test: &test
+  STORAGE_EMULATOR_HOST: http://emu:4443
+  GOOGLE_CLOUD_PROJECT: local-test
+services:
+  front:
+    ports: !reset []
+  gateway-store:
+    network_mode: !reset null
+    networks: [storage]
+    environment: *test
+  worker-store:
+    network_mode: !reset null
+    networks: [storage]
+    environment: *test
+  publish-store:
+    network_mode: !reset null
+    networks: [storage]
+    environment: *test
+  emu:
+    image: fsouza/fake-gcs-server:1.52.3
+    networks: [storage]
+    command: ["-scheme","http","-external-url","http://emu:4443","-public-host","emu:4443"]
+  edge:
+    image: nginx:alpine
+    networks: [default,ingress]
+    ports: ["127.0.0.1:19880:443","127.0.0.1:19881:444"]
+    volumes: ["./local.conf:/etc/nginx/nginx.conf:ro","../../.lab-tls:/tls:ro"]
+    depends_on: [front]
+networks:
+  storage: {}
+  ingress:
+    driver_opts: {com.docker.network.bridge.name: br-hs-local}

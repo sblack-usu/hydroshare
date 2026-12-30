@@ -68,6 +68,9 @@ tar -xzf release.tgz -C "$dest"
 cd "$dest"
 export COMPOSE_PROJECT_NAME=hscheckpoint PROFILE=${profile} PRIVATE_IP=${ip} CHECKPOINT_ORIGIN=${origin}
 export ACCOUNT_PATH=/run/checkpoint/users.json
+%{ if use_gcs ~}
+bash infra/vm/stage.sh
+%{ else ~}
 export MINIO_IMAGE=docker.io/bitnamilegacy/minio@sha256:d09e65bc8559072fa4e39812fe592af07790d15dbbccf4c029d5142ec3b87221
 %{ if s3_overlay != "" ~}
 cat > infra/checkpoint/s3.yaml <<'S3'
@@ -78,3 +81,4 @@ sed -i 's|-f infra/checkpoint/identity.yaml |-f infra/checkpoint/identity.yaml -
 grep -q -- '-f infra/checkpoint/s3.yaml' infra/checkpoint/identity-start.sh
 %{ endif ~}
 bash infra/checkpoint/identity-start.sh
+%{ endif ~}

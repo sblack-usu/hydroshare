@@ -21,6 +21,10 @@ PENDING = "pending"
 
 
 def etag(blob):
+    # Only the frozen-source importer can supply this value. New writes
+    # replace metadata and use generation validators, including after deletion.
+    if legacy := (blob.metadata or {}).get("hs-import-validator"):
+        return '"' + legacy + '"'
     # Opaque 32-hex validator, including the generation to prevent delete/recreate ABA.
     return (
         '"'
@@ -49,6 +53,12 @@ class Store:
             k: client.bucket(os.environ["HS_GCS_" + suffix])
             for k, suffix in [(DATA, "DATA"), (META, "METADATA"), (PENDING, "PENDING")]
         }
+
+    def markers(self, prefix):
+        return self.buckets[PENDING].list_blobs(prefix=prefix)
+
+    def ack(self, marker):
+        marker.delete(if_generation_match=marker.generation)
 
     def head_object(self, Bucket, Key):
         b = self.buckets[Bucket].get_blob(Key)
@@ -179,6 +189,10 @@ class Store:
 
 @lru_cache
 def store():
+    if path := os.getenv("HS_GCS_SOCKET"):
+        from repository_api.object_agent import LocalStore
+
+        return LocalStore(path)
     return Store()
 
 
@@ -205,11 +219,16 @@ def mutate(bucket, key, method, headers, body, identity, username, uid):
         reject(403)
     # Reject known conflicts without queuing a redundant extraction. The GCS
     # generation precondition below also covers a concurrent backend change.
-    if headers.get("if-none-match") == "*":
-        if store().buckets[bucket].get_blob(key) is not None:
-            reject(412)
-    else:
-        store().condition(bucket, key, headers["if-match"])
+    try:
+        current = store().head_object(Bucket=bucket, Key=key)["ETag"]
+    except ClientError as exc:
+        if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+            raise
+        current = None
+    if (headers.get("if-none-match") == "*" and current is not None) or headers.get(
+        "if-match"
+    ) != current:
+        reject(412)
     # The worker takes the same database lock, so an early scan cannot lose a write.
     record(rid, bucket, key)
     if method == "DELETE":

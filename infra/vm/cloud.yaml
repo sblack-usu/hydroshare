@@ -1,0 +1,4 @@
+# Host ADC is used only by the three read-only, Unix-only storage processes.
+services:
+  front:
+    ports: !reset []

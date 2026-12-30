@@ -40,7 +40,7 @@ run "scientific" {
     size    = "higher"
   }
   assert {
-    condition     = google_compute_disk.data.size == 250 && google_compute_instance.state.machine_type == "e2-standard-4" && google_cloud_run_v2_service.web.name == "hs-check-scientific"
+    condition     = google_compute_disk.data.size == 50 && google_compute_instance.state.machine_type == "e2-standard-4" && google_cloud_run_v2_service.web.name == "hs-check-scientific"
     error_message = "Check scientific profile and higher capacity."
   }
 }

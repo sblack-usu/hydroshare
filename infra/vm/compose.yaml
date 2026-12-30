@@ -1,0 +1,99 @@
+# Single-host cloud deployment. Only the storage agents have a route to GCS.
+name: hscheckpoint
+x-agent: &agent
+  image: ${VM_IMAGE:?}
+  entrypoint: ["sh","-ec","export SIGN_KEY=$(python -c 'import secrets;print(secrets.token_hex())'); exec uvicorn repository_api.object_agent:serve --factory --uds /io/store.sock --no-access-log"]
+  network_mode: host
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: [/tmp]
+  restart: unless-stopped
+x-buckets: &buckets
+  HS_GCS_DATA: ${BUCKET_BASE:?}-data
+  HS_GCS_METADATA: ${BUCKET_BASE:?}-metadata
+  HS_GCS_PENDING: ${BUCKET_BASE:?}-pending
+x-env: &env
+  PYTHONPATH: /repo:/repo/hs_s3_auth
+  PROFILE: scientific
+  REPOSITORY_ORIGIN: ${CHECKPOINT_ORIGIN:?}
+  SNAPSHOT_ORIGIN: ${CHECKPOINT_ORIGIN:?}
+  CELERY_BROKER_URL: redis://redis:6379/0
+  SIGN_KEY: ${SIGN_KEY:?}
+  HS_GCS_DATA: socket
+  HS_GCS_SOCKET: /io/store.sock
+x-service: &service
+  image: ${VM_IMAGE:?}
+  restart: unless-stopped
+  volumes: [db:/db]
+services:
+  gateway-store:
+    <<: *agent
+    environment: {<<: *buckets, AGENT_ROLE: proxy}
+    volumes: [gateway:/io]
+  publish-store:
+    <<: *agent
+    environment: {<<: *buckets, AGENT_ROLE: publish}
+    volumes: [publish:/io]
+  worker-store:
+    <<: *agent
+    environment: {<<: *buckets, AGENT_ROLE: worker}
+    volumes: [extract:/io]
+  auth:
+    <<: *service
+    environment: {<<: *env, KC_LINK: "${KC_LINK:?}"}
+    entrypoint: ["uvicorn","repository_api.auth:app","--host","0.0.0.0","--port","8001","--no-access-log"]
+  proxy:
+    <<: *service
+    environment: {<<: *env, PYTHONPATH: /repo:/app, AUTH_SERVICE_URL: "http://auth:8001"}
+    volumes: [db:/db, gateway:/io:ro]
+    entrypoint: ["uvicorn","repository_api.gateway:app","--host","0.0.0.0","--port","9000","--no-proxy-headers","--no-access-log"]
+    depends_on: [gateway-store,auth]
+  api:
+    <<: *service
+    environment: {<<: *env, REQUIRE_VERIFIED_EMAIL: "false", KC_SECRET: "${KC_SECRET:?}", DOI_MODE: mock}
+    volumes: [db:/db, publish:/io:ro]
+    depends_on: [publish-store,proxy,atlas,redis]
+    entrypoint: ["uvicorn","repository_api.main:app","--host","0.0.0.0","--port","8000","--forwarded-allow-ips=*","--no-access-log"]
+  worker:
+    <<: *service
+    environment: {<<: *env, PYTHONPATH: /repo}
+    volumes: [db:/db, extract:/io:ro]
+    depends_on: [worker-store,redis,atlas]
+    entrypoint: ["celery","-A","repository_api.replay:app","worker","-Q","s3_events,extract","--pool=solo","--concurrency=1","--beat","--schedule=/tmp/beat","--loglevel=WARNING"]
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: [queue:/data]
+    restart: unless-stopped
+  atlas:
+    image: mongodb/mongodb-atlas-local:latest
+    hostname: atlas
+    volumes: [atlas:/data/db,search:/data/mongot,config:/data/configdb]
+    restart: unless-stopped
+  identity-db:
+    extends: {file: ../checkpoint/identity.yaml, service: identity-db}
+  keycloak:
+    extends: {file: ../checkpoint/identity.yaml, service: keycloak}
+  front:
+    image: nginx:alpine
+    restart: unless-stopped
+    volumes: ["../checkpoint/router.conf:/etc/nginx/nginx.conf:ro","./s3.conf:/etc/nginx/conf.d/unused:ro"]
+    entrypoint: ["sh","-ec","sed '/^http {/a include /etc/nginx/conf.d/unused;' /etc/nginx/nginx.conf >/tmp/web.conf; exec nginx -c /tmp/web.conf -g 'daemon off;'"]
+    depends_on: [api,keycloak,proxy]
+    networks: [default,ingress]
+    ports: ["${PRIVATE_IP:?}:8000:8000","${PRIVATE_IP:?}:9000:9000"]
+networks:
+  default: {internal: true}
+  ingress:
+    driver_opts: {com.docker.network.bridge.name: br-hs-ingress}
+volumes:
+  db: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_db"}
+  identity: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_identity"}
+  queue: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_gcsqueue"}
+  atlas: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_atlas"}
+  search: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_search"}
+  config: {name: "${STATE_PROJECT:-${COMPOSE_PROJECT_NAME}}_scientific_config"}
+  gateway: {}
+  publish: {}
+  extract: {}

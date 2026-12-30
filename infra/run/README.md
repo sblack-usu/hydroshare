@@ -1,6 +1,6 @@
 # Scientific Cloud Run staging candidate
 
-**Plan only.** Separate Terraform root for `hs-science-next` in `cuahsi-workflows`, us-central1. No customer VM, standalone disk, Cloud Run Job, MinIO service or dependency on the running hybrid trial. Nothing here imports or changes its state. [Cost model](../checkpoint/COST.md#cloud-run-candidate) exceeds the review threshold. The current [web](https://hs-check-scientific-tewbhhaicq-uc.a.run.app/) and [S3](https://hs-check-scientific-s3-tewbhhaicq-uc.a.run.app/) URLs remain on the original deployment.
+**Plan only.** Separate Terraform root for `hs-science-next` in `cuahsi-workflows`, us-central1. No customer VM, standalone disk, Cloud Run Job, MinIO service or dependency on the running hybrid trial. Nothing here imports or changes its state. [Cost model](https://github.com/sblack-usu/hydroshare/blob/f22677a9f/infra/checkpoint/COST.md#cloud-run-candidate) exceeds the review threshold. The current [web](https://hs-check-scientific-tewbhhaicq-uc.a.run.app/) and [S3](https://hs-check-scientific-s3-tewbhhaicq-uc.a.run.app/) URLs remain on the original deployment.
 
 ## Local exercise
 

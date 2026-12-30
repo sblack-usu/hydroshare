@@ -30,6 +30,12 @@ settings.configure(
             "default": {
                 "ENGINE": "django.db.backends.sqlite3",
                 "NAME": "/db/repository.sqlite3",
+                # One VM, one shared local file. Reserve the writer before ACL reads.
+                "OPTIONS": (
+                    {"transaction_mode": "IMMEDIATE", "timeout": 45}
+                    if os.getenv("HS_GCS_SOCKET")
+                    else {}
+                ),
             }
         }
     ),

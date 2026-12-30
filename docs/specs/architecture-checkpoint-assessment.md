@@ -12,11 +12,7 @@
 
 **(c) Tiered data protection.** Resource data now resides in GCS directly, allowing bucket-level lifecycle and storage-class policies. Autoclass moves infrequently accessed data to lower-cost classes, including Archive. Separating data by bucket makes it possible to apply different retention, backup and redundancy policies to published resources, private data and temporary workspaces. The archive-only proof of concept should inform those policies. Storage-class tiering is in place. The precise redundancy and recovery guarantees for each tier still need to be documented and validated.
 
-The [standalone trial](../../infra/checkpoint/COST.md) uses a Cloud Run entry point and an always-on VM with MinIO on a single zonal data disk. The web and S3 entry points scale to zero. Recovery testing falls outside the trial estimate.
-
-The [proposed VM storage change](../../infra/checkpoint/VM-GCS.md) retains the two gateways and current databases. The live GCS bucket holds release code only. The estimated monthly cost for the VM with GCS is $64.29/$255.19 including both gateways. It requires a separate rehearsal and approval.
-
-The deferred [VM-free design](../../infra/run/README.md) puts the API, UI, Keycloak and S3 proxy on Cloud Run services and Celery on a Cloud Run worker pool. GCS holds objects and pending extraction records. Private Cloud SQL hosts the repository and identity databases. The plan includes managed Redis and assumes hosted Atlas. Both sizes plan 52 additions with no changes or deletions. Local emulation exercised signed file operations, revocation, GeoTIFF processing, replay, search and mock publication. Cloud operation, migration and rollback remain unverified. The [gross model](../../infra/checkpoint/COST.md#cloud-run-candidate) estimates $115/$323 monthly, above the low review threshold even before overlap. VM-free staging was declined.
+The [recommended cloud configuration](../../infra/checkpoint/VM-GCS.md) keeps the application and databases on one VM. Cloud Run provides HTTPS/IAP and signed S3 gateways. Private GCS buckets hold files and metadata. [Estimated monthly costs](../../infra/checkpoint/COST.md) are $64.29 low and $255.19 higher. The temporary pilot still uses MinIO, intended only for local development. Correcting this requires a tested storage cutover. The [VM-free design](../../infra/run/README.md) is deferred.
 
 ## Demonstrated locally
 
