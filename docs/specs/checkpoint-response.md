@@ -20,10 +20,10 @@
 
 HydroShare has two distinguishing capabilities. It delegates access through standard S3 clients according to resource permissions, and it supports configurable scientific content types for metadata extraction, editing, display and discovery. Evaluate the value of each capability relative to a generic repository. If neither adds meaningful value, evaluate a community-supported alternative such as [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/).
 
-## Migration approach
+## Basic HydroShare Migration
 
-[Production migration](architecture-checkpoint-assessment.md#future-migration-plan--outside-the-trial) is outside the trial. [Local PostgreSQL tests](../standalone/COMPATIBILITY.md) read and wrote a representative synthetic legacy schema without views or row conversion. Production compatibility remains unverified.
+A parallel version of HydroShare using the updated codebase could be setup without affecting the current production deployment. The features that HydroShare currently has that has not been developed are:
 
-1. Confirm that resource IDs, users, groups, access grants and S3 objects can stay in place. Preserve DOIs and landing page URLs.
-2. Convert user-authored metadata and extract file and content-type metadata into versioned schema.org JSON-LD and manifests in resumable, idempotent batches. Preserve collection membership and Web App Connector relationships, currently prototyped locally.
-3. Rebuild Discover’s Atlas index from the file-based metadata. Reconcile changes made during processing and verify permissions, checksums, metadata and publication status. Switch applications with a tested rollback plan. Retire unused tables only after validation.
+- Collection Resources (low effort to implement, extends the existing resource model)
+- Web App Connectors (low effort to implement, extends the existing resource model)
+- The display of content types within a resource. The metadtata is available to the resource page and is currently only showing the raw content type metadata.
