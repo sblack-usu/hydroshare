@@ -1,0 +1,21 @@
+# Layer on compose.yaml only in a dedicated deployment directory.
+services:
+  initialize:
+    environment:
+      LOCAL_LOOPBACK_DEMO: "0"
+      BOB: !reset null
+      CHECKPOINT_USERS: /run/accounts.json
+      SNAPSHOT_ORIGIN: ${CHECKPOINT_ORIGIN:?required}
+    volumes:
+      - ${ACCOUNT_PATH:?required}:/run/accounts.json:ro
+  api:
+    environment:
+      DOI_MODE: mock
+      SNAPSHOT_ORIGIN: ${CHECKPOINT_ORIGIN:?required}
+    ports: !override ["${PRIVATE_IP:?required}:8000:8000"]
+    command: ["uvicorn","repository_api.main:app","--host","0.0.0.0","--port","8000","--forwarded-allow-ips=*"]
+  worker:
+    environment:
+      SNAPSHOT_ORIGIN: ${CHECKPOINT_ORIGIN:?required}
+  proxy:
+    ports: !reset []

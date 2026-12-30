@@ -21,3 +21,7 @@ python3 tests/integration/wide.py
 ```
 
 For the optional [PostgreSQL compatibility proof](../docs/standalone/COMPATIBILITY.md), run `sh tests/compat/run.sh` from the root after building the API image.
+
+## Packaged cloud trial on loopback
+
+Run `sh infra/checkpoint/package.sh` from the reviewed commit first. Set HEADLESS_CHROME and install tests/ui node dependencies as above. Build the standalone API, worker and proxy images, and cache nginx:latest, Atlas Local, Redis and the selected MinIO image locally. Set REPOSITORY_API_IMAGE, EXTRACT_IMAGE, PROXY_IMAGE or MINIO_IMAGE to select equivalent local tags. With ports 8000 and 19472 free run `PROFILE=generic sh tests/checkpoint.sh` then `PROFILE=scientific sh tests/checkpoint.sh`. The script generates temporary credentials, binds the isolated stack and simulated HTTPS edge only to loopback, checks the UI, upload, processing and Atlas search, and removes its own random project and volumes. It makes no Google requests. Actual IAP and VM provisioning remain sandbox acceptance gates.

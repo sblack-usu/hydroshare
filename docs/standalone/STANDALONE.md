@@ -74,7 +74,11 @@ Both profiles passed tests/integration/acceptance.py, tests/integration/scoped_t
 
 Before broader use, add durable event reconciliation, orphan cleanup after ambiguous creation, indexing recovery and scalable authorization. Coordinate in-flight writes with publication, verify extraction completeness, add migrations, test concurrent workers and harden credentials, TLS, CSRF, file parsing and service isolation. The local worker and proxy have broad storage credentials. The current demo trusts its Docker network. No load, failure recovery, accessibility, production security or DOI provider testing was done.
 
-## Cloud Run design to validate
+## Cloud trial
+
+[Current checkpoint](../specs/checkpoint-response.md) and [Terraform](../../infra/checkpoint/README.md) supersede the earlier topology below for the minimum instance. Only the ingress scales to zero in the trial. The background worker and state stay together.
+
+### Longer-term managed service alternative
 
 Package static Vue assets with the API. Run request-driven API, proxy and internal auth with minimum instances zero, capped concurrency and private service identity. Replace SQLite with a small managed PostgreSQL database and MinIO with S3-compatible storage after checking SigV4 and conditional-write semantics. Keep Atlas Search. A polling Celery worker needs continuous CPU and Redis. Price that baseline separately against a queue-triggered Cloud Run Job adapter with bounded batches and idempotent replay. The latter needs implementation.
 

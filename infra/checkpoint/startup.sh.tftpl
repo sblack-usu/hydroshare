@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export DEBIAN_FRONTEND=noninteractive
+disk=/dev/disk/by-id/google-repository
+test -b "$disk"
+# Only initialize a completely blank, newly attached checkpoint disk.
+if ! blkid "$disk"; then
+  test -z "$(wipefs -n --noheadings -o TYPE "$disk")"
+  mkfs.ext4 "$disk"
+fi
+test "$(blkid -s TYPE -o value "$disk")" = ext4
+mkdir -p /srv/checkpoint
+grep -q ' /srv/checkpoint ' /etc/fstab || echo "$disk /srv/checkpoint ext4 defaults 0 2" >>/etc/fstab
+systemctl daemon-reload
+mountpoint -q /srv/checkpoint || mount /srv/checkpoint
+apt-get update
+apt-get install -y docker.io docker-compose-v2
+mkdir -p /etc/docker /etc/systemd/system/docker.service.d /run/checkpoint
+printf '%s\n' '[Unit]' 'RequiresMountsFor=/srv/checkpoint' >/etc/systemd/system/docker.service.d/data.conf
+echo '{"data-root":"/srv/checkpoint/docker","log-driver":"local"}' >/etc/docker/daemon.json
+systemctl daemon-reload
+systemctl restart docker
+# Deny instance metadata access from user-facing containers.
+iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
+cd /run/checkpoint
+python3 - <<'PY'
+import base64, hashlib, json, re, time
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+def read(url,headers):
+    for attempt in range(12):
+        try:
+            return urlopen(Request(url,headers=headers),timeout=60).read()
+        except HTTPError as exc:
+            if attempt==11 or exc.code not in (403,404,429,500,503):
+                raise
+            time.sleep(5)
+
+auth=json.loads(read('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',{'Metadata-Flavor':'Google'}))
+headers={'Authorization':'Bearer '+auth['access_token']}
+code=read('https://storage.googleapis.com/${bucket}/${object}',headers)
+if hashlib.sha256(code).hexdigest()!='${sha}':
+    raise RuntimeError('Release checksum mismatch')
+Path('release.tgz').write_bytes(code)
+result=read('https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${secret}/versions/${version}:access',headers)
+cfg=json.loads(base64.b64decode(json.loads(result)['payload']['data']))
+keys=[cfg['SIGN_KEY'],cfg['STORE_KEY']]
+if keys[0]==keys[1] or not all(re.fullmatch('[0-9a-f]{48}',k) for k in keys):
+    raise RuntimeError('Use distinct random 24-byte hex keys')
+Path('config.env').write_text('SIGN_KEY='+keys[0]+'\nSTORE_KEY='+keys[1]+'\nBOB=disabled\n')
+Path('users.json').write_text(json.dumps(cfg['users']))
+PY
+dest=/opt/hs-${sha}
+mkdir -p "$dest"
+tar -xzf release.tgz -C "$dest"
+cd "$dest"
+export COMPOSE_PROJECT_NAME=hscheckpoint PROFILE=${profile} PRIVATE_IP=${ip} CHECKPOINT_ORIGIN=${origin}
+export ACCOUNT_PATH=/run/checkpoint/users.json
+compose() { docker compose --env-file /run/checkpoint/config.env -f compose.yaml -f infra/checkpoint/cloud.yaml "$@"; }
+compose config -q
+compose build api worker proxy
+compose up -d --no-build --force-recreate --pull missing
+for attempt in $(seq 1 90); do
+  if curl -fsS http://${ip}:8000/api/config >/dev/null; then exit 0; fi
+  sleep 2
+done
+exit 1

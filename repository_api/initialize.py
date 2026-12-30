@@ -44,6 +44,13 @@ if not list(db.discovery.list_search_indexes("fuzzy_search")):
 
 upgrade(Path(settings.DATABASES["default"]["NAME"]))
 call_command("migrate", run_syncdb=True, interactive=False)
+if os.environ.get("CHECKPOINT_USERS"):
+    if os.environ.get("LOCAL_LOOPBACK_DEMO") == "1":
+        raise RuntimeError("Conflicting bootstrap modes")
+    from repository_api.colleagues import provision
+
+    provision(os.environ["CHECKPOINT_USERS"])
+    raise SystemExit(0)
 if os.environ.get("LOCAL_LOOPBACK_DEMO") != "1" or os.getenv("K_SERVICE"):
     raise RuntimeError("Demo bootstrap requires local loopback Compose")
 if not User.objects.filter(username="asdf").exists():

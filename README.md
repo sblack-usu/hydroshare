@@ -1,6 +1,8 @@
 # Standalone HydroShare repository
 
-This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](docs/standalone/STANDALONE.md). See the [endpoint inventory and consolidation decisions](docs/standalone/API.md). Historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.
+[Current architecture checkpoint](docs/specs/checkpoint-response.md) · [Evidence and remaining work](docs/specs/architecture-checkpoint-assessment.md) · [Minimum cloud trial](infra/checkpoint/README.md)
+
+This branch tests a fresh, local repository with two selectable profiles. Start here and read [the checkpoint specification and inventory](docs/standalone/STANDALONE.md). See the [endpoint inventory and consolidation decisions](docs/standalone/API.md). Other inherited historical material under docs, .ai and the inherited upstream workflows describes the parent project. Do not use those workflows to operate this demo.
 
 The landing page reads a small Dataset summary and loads file metadata on demand. [Snapshot contract and upgrades](docs/standalone/INVENTORIES.md) explains manifest resolution and legacy compatibility. Keep the loopback HTTPS port (`SNAPSHOT_PORT`, default 19442) fixed for the lifetime of the volumes. Startup generates a local certificate in .lab-tls. Use its cert.pem as the client trust anchor for test links.
 
