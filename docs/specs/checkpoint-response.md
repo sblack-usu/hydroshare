@@ -18,13 +18,9 @@
 
 ## Evaluating repository approaches
 
-Evaluate **A, permission-aware access delegation through standard S3 clients**, and **B, configurable scientific extraction, metadata and display**, independently. For each, ask colleagues to test a real workflow, describe the benefit over their current approach and weigh it against operating and maintenance costs. The profiles demonstrate technical feasibility. Either capability or their combination may distinguish the repository for particular workflows.
+Colleagues can try both workflows and weigh the added benefits against the cost of running and maintaining each capability. Use a generic repository such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) as a baseline.
 
-| Workflow emphasis | Options to compare |
-| --- | --- |
-| Scoped S3 access | Evaluate lightweight generic HydroShare with scientific processing disabled against current file access workflows. |
-| Scientific metadata | Compare HydroShare’s scientific workflows with community platforms and their extension ecosystems before choosing where to maintain them. |
-| Both capabilities | Compare the benefits and support costs of offering both profiles from a single codebase. |
-| Standard repository functions | Where generic features suffice, compare the standalone trial with a service such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) on workflow fit, cost and preservation. |
+- **Delegated S3 access.** How much easier is it to share files through standard S3 clients while enforcing resource permissions?
+- **Configurable scientific content types.** How do automatic metadata extraction, editing, display and discovery help researchers find and interpret data?
 
 The proposed S3-compatible HTTPS endpoint would let standard remote clients use the standalone application’s own authorization. [Local tests](../../tests/integration/scoped_test.py) cover scoped access and revocation. Deployment and [remote testing](architecture-checkpoint-assessment.md#remote-s3-client-validation) with boto3, s3fs and the AWS CLI remain pending. No platform decision has been made.
