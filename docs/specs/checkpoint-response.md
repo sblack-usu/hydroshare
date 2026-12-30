@@ -27,3 +27,7 @@ A parallel version of HydroShare using the updated codebase could be setup witho
 - Collection Resources (low effort to implement, extends the existing resource model)
 - Web App Connectors (low effort to implement, extends the existing resource model)
 - The display of content types within a resource. The metadtata is available to the resource page and is currently only showing the raw content type metadata.
+
+## Future architecture
+
+The [earlier pilot](https://github.com/sblack-usu/hydroshare/blob/45bf0c641/deploy/pilot/README.md) routed authorized requests to separate buckets using configurable S3 zones. This pattern could support multi-tenancy by routing each tenant’s requests to its own storage endpoint or a compatible S3 proxy under its own access policies. Shared metadata conventions, discovery and identity mapping could let instances federate selected datasets. [These possibilities](architecture-checkpoint-assessment.md#future-architecture) remain outside the single-instance trial.

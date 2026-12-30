@@ -67,3 +67,10 @@ Estimate **2–3 engineering days** plus seven elapsed observation days and bill
 4. Use controlled dual writes with reconciliation or freeze writes for the final delta. Switch reads and compare again. Retain old routes, database and index for rollback and replay captured changes. Retire obsolete tables only after incoming FK checks, a restore drill, validation and approval.
 
 Size separately using measured conversion rates by type, resources and file counts, bytes divided by safe extraction throughput, retries, indexing and validation time. No migration duration is justified yet. [Historical migration notes](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/metadata-migration.md) · [Retention](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/metadata-retention.md) · [Processing](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/metadata-processing.md).
+
+## Future architecture
+
+The [Compose pilot](https://github.com/sblack-usu/hydroshare/blob/45bf0c641/deploy/pilot/README.md) mapped each S3 zone to a distinct MinIO bucket. The [earlier assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) also described a separate read-only demonstration that referenced existing objects in place. Multi-tenancy and federation remain unvalidated and outside this single-instance trial.
+
+- **Multi-tenancy.** A configurable zone could route authorized requests to a tenant’s storage endpoint or a compatible S3 proxy. Each tenant would retain control of its storage and access policies.
+- **Federated data.** Instances could share selected metadata for discovery using common schemas and mapped identities. Files could stay in place, with the source instance enforcing access on each request.
