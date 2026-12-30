@@ -21,7 +21,7 @@ db=$root/docker/volumes/hscheckpoint_scientific_db/_data
 test -s "$db/repository.sqlite3"
 test -s "$root/docker/volumes/hscheckpoint_scientific_identity/_data/PG_VERSION"
 old() { docker ps -aq --filter label=com.docker.compose.project=hscheckpoint --filter label=com.docker.compose.service="$1"; }
-dc() { docker compose --env-file "$envfile" -f infra/vm/compose.yaml "$@"; }
+dc() { docker compose --env-file "$envfile" -f infra/vm/compose.yaml "$@" || return $?; }
 footprint() {
   echo "HS-GCS measured MiB $1"
   for path in volumes/hscheckpoint_scientific_{db,identity,atlas,search,config,objects,queue} volumes/hscheckpoint_scientific_gcsqueue containers overlay2 buildkit; do
@@ -54,6 +54,8 @@ rollback() {
 trap 'rollback $LINENO' ERR
 dc config -q
 if ! test -e "$backup/active"; then
+  # A prior interrupted private verification can leave new services running.
+  dc stop >>"$backup/stops.log" 2>&1
   for service in minio redis atlas identity-db auth proxy worker api keycloak front; do
     docker start $(old "$service") >>"$backup/original-start.log"
   done
@@ -98,22 +100,25 @@ fi
 echo 'HS-GCS starting application'
 # Keep public traffic closed until private checks finish.
 dc -f infra/vm/cloud.yaml up -d --no-build >"$backup/start.log" 2>&1
-for i in $(seq 1 100); do
-  if dc exec -T api python -c 'import httpx;assert httpx.get("http://front:8000/auth/realms/river").status_code==200' >/dev/null 2>&1; then break; fi
+for i in $(seq 1 50); do
+  if dc exec -T api python -c 'import httpx;assert httpx.get("http://front:8000/auth/realms/river/.well-known/openid-configuration").status_code==200' >/dev/null 2>&1; then break; fi
   sleep 2
 done
-dc exec -T api python -c 'import httpx;assert httpx.get("http://front:8000/auth/realms/river").status_code==200'
+dc exec -T api python -c 'import httpx;assert httpx.get("http://front:8000/auth/realms/river/.well-known/openid-configuration").status_code==200'
 if [ "$first" = 1 ]; then
   docker run --rm -i --network hsbucket_default --read-only --cap-drop=ALL -v /run/checkpoint/users.json:/run/accounts.json:ro -v "$db:/db:ro" -e SNAPSHOT_ORIGIN="$CHECKPOINT_ORIGIN" --entrypoint python "$VM_IMAGE" - <infra/vm/verify.py >"$backup/verify.log" 2>&1
   grep '^PASS ' "$backup/verify.log"
-  echo 'HS-GCS checking synthetic account, proxy and worker'
-  docker run --rm -i --network hsbucket_ingress --tmpfs /tmp --read-only --cap-drop=ALL -e SNAPSHOT_ORIGIN="$CHECKPOINT_ORIGIN" -e HS_CUTOVER_CHECK=1 --entrypoint python "$VM_IMAGE" - <infra/vm/smoke.py >"$backup/smoke.log" 2>&1
-  grep '^PASS ' "$backup/smoke.log"
 fi
 dc exec -T identity-db psql -U identity -d identity -Atc "select count(*) from user_entity where realm_id=(select id from realm where name='river')" |sed 's/^/HS-GCS identity count /'
 test -z "$(docker ps -q --filter label=com.docker.compose.service=minio)"
 dc up -d --no-deps --force-recreate front >>"$backup/start.log" 2>&1
 touch "$backup/active"
 mode=active
+if [ "$first" = 1 ]; then
+  sleep 4
+  echo 'HS-GCS checking synthetic account, proxy and worker'
+  docker run --rm -i --network hsbucket_ingress --tmpfs /tmp --read-only --cap-drop=ALL -e SNAPSHOT_ORIGIN="$CHECKPOINT_ORIGIN" -e HS_CUTOVER_CHECK=1 --entrypoint python "$VM_IMAGE" - <infra/vm/smoke.py >"$backup/smoke.log" 2>&1
+  grep '^PASS ' "$backup/smoke.log"
+fi
 footprint after
 echo 'HS-GCS active'

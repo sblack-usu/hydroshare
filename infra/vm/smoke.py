@@ -120,6 +120,7 @@ def proxy(user):
         config=Config(
             s3={"addressing_style": "path", "payload_signing_enabled": True},
             request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
         )
     )
 

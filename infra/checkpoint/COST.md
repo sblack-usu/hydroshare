@@ -1,8 +1,8 @@
 # Scientific pilot · one VM with GCS
 
-**Recommended cloud configuration — $64.29/month low, $255.19/month higher.** Keep one application VM, the HTTPS/IAP web gateway and the signed S3 gateway. Store resource files and metadata in private, versioned GCS buckets. These Iowa list-price scenarios are estimates. The targets are below $100 low and around $300 higher.
+**Fresh deployment — $60.29/month low, $251.19/month higher.** Keep one application VM, the HTTPS/IAP web gateway and the signed S3 gateway. Store resource files and metadata in private, versioned GCS buckets. These Iowa list-price scenarios are estimates. The targets are below $100 low and around $300 higher.
 
-**Deployment correction pending.** MinIO is for local development only. The temporary pilot still uses it for both repository buckets. Its GCS bucket holds only the release archive. The [storage change](VM-GCS.md) requires separate approval and verified recovery before cutover.
+**Current pilot.** Files and metadata now use [private GCS buckets](VM-GCS.md). The existing 50 GiB state disk adds $4/month to the fresh deployment estimates. The previous object volume is offline for rollback. MinIO is for local development only.
 
 ## One VM with GCS
 
@@ -12,7 +12,7 @@ Iowa, Linux on demand, 730 hours. Rates checked against the linked provider page
 |---|---:|---:|
 | [E2](https://cloud.google.com/products/compute/pricing/general-purpose) standard-2 (2 vCPU, 8 GiB) $0.06701142/h or standard-4 (4 vCPU, 16 GiB) $0.13402284/h |48.92|97.84|
 | [Balanced boot disk](https://cloud.google.com/compute/disks-image-pricing) 30 GiB at $0.000136986/GiB-h |3.00|3.00|
-| Balanced state disk 50 GiB at the same rate, including databases, index, Redis, images, logs and headroom |5.00|5.00|
+| Balanced state disk 10 GiB at the same rate for SQLite, Keycloak PostgreSQL, Atlas Local, Redis and rotation headroom |1.00|1.00|
 | [VM IPv4](https://cloud.google.com/vpc/network-pricing) $0.005/h |3.65|3.65|
 | [Cloud Run gateways](https://cloud.google.com/run/pricing) web + S3 active seconds 8k + 2k or 350k + 150k × ($0.000024 + 0.5 × $0.0000025) |0.25|12.63|
 | Web + S3 requests 80k + 20k or 3.5M + 1.5M at $0.40/M |0.04|2.00|
@@ -22,13 +22,17 @@ Iowa, Linux on demand, 730 hours. Rates checked against the linked provider page
 | Retained versions, generation history, temporary markers and soft deletes 10/50 GiB |0.20|1.00|
 | Flat namespace Class A writes and lists 150k/2M at $0.005/k |0.75|10.00|
 | Class B reads and metadata checks 1M/20M at $0.0004/k |0.40|8.00|
-| **Total with Atlas Local** |**64.29**|**255.19**|
+| **Total with Atlas Local** |**60.29**|**251.19**|
 
 GCS charges use average billed bytes over the month. Count each live or retained object once. Include 87,600 monthly lists for a 30-second scan plus pagination, event processing, retries and manifest reads in the operation totals. Upload ingress and same-region GCS-to-VM reads have no separate transfer allowance. Downloads pass through the gateways, so count internet egress once. [Basic IAP](https://cloud.google.com/iap/pricing) and same-region VM-to-Run traffic add no modeled fee. An extra 100 GiB stored adds $2/month, 1M Class A operations $5, and 100 GiB downloaded about $12 at the initial rate.
 
-**Search.** Atlas Local shares the VM. Its incremental invoice line is zero but its CPU, memory and index growth compete with extraction and Keycloak. Check suitability and licensing before wider use. [Hosted Atlas Flex](https://www.mongodb.com/docs/atlas/billing/atlas-flex-costs/) would add $8/$30 at the assumed tiers, bringing the VM + GCS totals to $72.29/$285.19 before additional networking. Verify 5 GB capacity, search index and facet support, permitted connectivity and stable egress IP first. No hosted cluster is provisioned.
+**Search.** [Atlas Local](https://www.mongodb.com/docs/search/self-managed/current/installation/quick-start/) is a development and testing Docker image. The $0 incremental search line applies only to the pilot. A production budget needs a separately priced search service. CPU, memory and index growth compete with extraction and Keycloak on the VM. Check suitability and licensing before wider use. [Hosted Atlas Flex](https://www.mongodb.com/docs/atlas/billing/atlas-flex-costs/) would add $8/$30 at the assumed tiers, bringing the VM + GCS totals to $68.29/$281.19 before additional networking. Verify 5 GB capacity, search index and facet support, permitted connectivity and stable egress IP first. No hosted cluster is provisioned.
 
-Exclude credits, discounts, taxes, labor, unusually high logging, extra secrets, cross-region traffic, backups, HA and one-time transfer/rehearsal costs. The higher case assumes the index and databases still fit 50 GiB. Measure rather than assume this. No dedicated NAT or load balancer is included for the VM.
+Exclude credits, discounts, taxes, labor, unusually high logging, extra secrets, cross-region traffic, backups, HA and one-time transfer/rehearsal costs. The higher case assumes the index and databases fit 10 GiB. Index size depends on file and resource counts, independently of raster bytes. Add $1/month per additional 10 GiB of balanced disk. No dedicated NAT or load balancer is included for the VM.
+
+## Current allocation
+
+The existing pilot retains 50 GiB of state disk. At the same workloads that means **$64.29/$255.19** before snapshots. The extra $4/month remains billed. A new 10 GiB volume alongside the old disk would temporarily add $1/month. Standard snapshot storage adds approximately $0.05 per billed GiB-month. See the [measurements and recovery plan](VM-GCS.md). Replacing the boot disk to save about $1 per 10 GiB would disrupt deployment and reduce space for images and updates.
 
 ## Historical baseline
 

@@ -69,6 +69,44 @@ cd "$dest"
 export COMPOSE_PROJECT_NAME=hscheckpoint PROFILE=${profile} PRIVATE_IP=${ip} CHECKPOINT_ORIGIN=${origin}
 export ACCOUNT_PATH=/run/checkpoint/users.json
 %{ if use_gcs ~}
+%{ if image_sha != "" ~}
+if ! docker image inspect hsbucket-app:${sha} >/dev/null 2>&1; then
+  # Keep the prior pilot serving during image preparation.
+  if ! test -e /srv/checkpoint/gcs-transition/active; then
+    for service in minio redis atlas identity-db auth proxy worker api keycloak front; do
+      docker start $(docker ps -aq --filter label=com.docker.compose.project=hscheckpoint --filter label=com.docker.compose.service="$service") >/dev/null
+    done
+  fi
+  echo 'HS-GCS checking prebuilt image'
+  python3 - <<'PYIMAGE'
+import hashlib,json,os
+from urllib.request import Request,urlopen
+with urlopen(Request("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",headers={"Metadata-Flavor":"Google"}),timeout=10) as response:
+    auth=json.load(response)
+url="https://storage.googleapis.com/${bucket}/${image_sha}.tar.gz"
+digest=hashlib.sha256()
+with urlopen(Request(url,headers={"Authorization":"Bearer "+auth["access_token"]}),timeout=180) as src, open("app.tmp","wb") as dest:
+    while chunk:=src.read(1048576):
+        digest.update(chunk)
+        dest.write(chunk)
+if digest.hexdigest()!="${image_sha}":
+    raise RuntimeError("Invalid image")
+os.replace("app.tmp","app.tar.gz")
+PYIMAGE
+  docker load -i app.tar.gz > /run/checkpoint/image.log
+  tag=$(sed -n 's/^Loaded image: \(hsbucket-verified:[a-f0-9]*\)$/\1/p' /run/checkpoint/image.log)
+  if [ -z "$tag" ]; then tag=hsbucket-verified:296324075; fi
+  docker tag "$tag" hsbucket-app:${sha}
+  echo 'HS-GCS verified image loaded'
+fi
+%{ endif ~}
+# Version pilot readiness and external checks independently of the pinned image.
+cat >infra/vm/stage.sh <<'STAGE'
+${vm_stage}
+STAGE
+cat >infra/vm/smoke.py <<'SMOKE'
+${vm_smoke}
+SMOKE
 bash infra/vm/stage.sh
 %{ else ~}
 export MINIO_IMAGE=docker.io/bitnamilegacy/minio@sha256:d09e65bc8559072fa4e39812fe592af07790d15dbbccf4c029d5142ec3b87221

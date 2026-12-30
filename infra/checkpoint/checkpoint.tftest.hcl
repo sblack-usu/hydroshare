@@ -21,7 +21,7 @@ run "private_generic" {
     error_message = "Restrict invocation to IAP and access to named users."
   }
   assert {
-    condition     = google_compute_instance.state.machine_type == "e2-standard-2" && google_compute_disk.data.size == 50 && google_storage_bucket.code.public_access_prevention == "enforced" && google_cloud_run_v2_service.web.name == "hs-check-generic"
+    condition     = google_compute_instance.state.machine_type == "e2-standard-2" && google_compute_disk.data.size == 10 && google_storage_bucket.code.public_access_prevention == "enforced" && google_cloud_run_v2_service.web.name == "hs-check-generic"
     error_message = "Check storage and generic defaults."
   }
   assert {
@@ -40,7 +40,7 @@ run "scientific" {
     size    = "higher"
   }
   assert {
-    condition     = google_compute_disk.data.size == 50 && google_compute_instance.state.machine_type == "e2-standard-4" && google_cloud_run_v2_service.web.name == "hs-check-scientific"
+    condition     = google_compute_disk.data.size == 10 && google_compute_instance.state.machine_type == "e2-standard-4" && google_cloud_run_v2_service.web.name == "hs-check-scientific"
     error_message = "Check scientific profile and higher capacity."
   }
 }

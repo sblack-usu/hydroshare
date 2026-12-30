@@ -1,35 +1,53 @@
-# Move repository objects to GCS while keeping the VM
+# Scientific pilot storage and recovery
 
-**Decision requested later.** Review this plan before provisioning buckets, accessing live records, copying data or restarting services. The current pilot continues using MinIO. VM-free staging was declined. The [cost comparison](COST.md) assumes the existing gateways, VM, local Atlas and state disk stay in service.
+The existing `hs-check-scientific` pilot in cuahsi-workflows, us-central1 uses two unchanged HTTPS gateways, one e2-standard-2 VM and three private repository buckets. [Operations](../vm/README.md) · [Cost assumptions](COST.md) · [Terraform](objects.tf)
 
-## Rehearse independently
+| Bucket under cuahsi-workflows-hs-check-scientific- | Function |
+|---|---|
+| data | Versioned repository bytes |
+| metadata | Versioned authored, extracted and system records, JSON-LD snapshots, manifests and protected history |
+| pending | Coalesced durable work records, removed after successful projection |
 
-1. Build from the exact deployed release, pin its digest and preserve its Compose configuration. Port the [GCS adapter](../../repository_api/gcs.py) and [intent replay](../../repository_api/replay.py) behind a disabled-by-default backend choice. Keep both Cloud Run URLs, IAP for the same three reviewers, Keycloak realm and database, SQLite ACLs, Redis, Celery, Atlas Local and mock DOI. Do not switch to the native PostgreSQL image as a shortcut.
-2. **Blocking difference.** The candidate uses PostgreSQL row locks across intent creation, mutation, publication and reconciliation. SQLite ignores select_for_update. Before any live trial, implement and test a shared per-resource coordination mechanism across the proxy, API and worker on the single VM. For example, use process-safe file locks on a shared local volume with consistent lock order, fresh ACL and freeze checks under lock, conditional GCS writes and crash-safe replay. Do not retain a lock while calling another service that must acquire it. Test editor revocation, deletion, simultaneous overwrite, worker restart and publication races. No database conversion is authorized.
-3. Reproduce the [local tests](../run/README.md#local-exercise) with synthetic legacy SQLite fixtures, both dashboards, OIDC, direct and group grants, nested keys with repeated basenames, signed list/read/range, conditional upload, copy/move/delete and delete/recreate identity. Check lost and duplicated events, queue outage and recovery after canonical promotion. Verify file overrides, raw extraction, protected provenance, pinned A/B manifests, historic links and complete JSON-LD export. Confirm old links enforce current ACLs. Test published objects reject all mutations and keep DOI, URL and content unchanged. The previous emulator tests covered only part of this on PostgreSQL.
-4. After separate approval, repeat with isolated synthetic GCS buckets and no access to pilot data. Test actual IAM denials, generation preconditions, checksums, storage, retry and billing behavior. Confirm the proxy remains the only user data path. Measure pending intent age, stale index recovery and lock contention. Reject the change if any current or historic artifact cannot be resolved safely.
 
-## Proposed isolation
+The repository buckets use regional Standard storage, uniform bucket access and public access prevention. The VM service account has objectUser on the three repository buckets. The two Cloud Run entry points received no new bucket grants. Browser sign-in still requires the existing IAP allowlist, then the existing Keycloak realm. The S3 endpoint uses scoped SigV4 credentials and live local ACLs. No storage keys are given to clients.
 
-Only in `cuahsi-workflows`, regional Standard `us-central1`. Proposed names below require availability checks and explicit approval. Use a distinct `-test` suffix for synthetic rehearsal and separate service identities with no grants to the live buckets. No bucket has been created.
+## Transfer and recovery
 
-| Logical role | Proposed pilot bucket | Access |
-| --- | --- | --- |
-| repo-data | cuahsi-workflows-hs-check-scientific-data | Proxy conditional reads/writes, worker read only |
-| repo-metadata | cuahsi-workflows-hs-check-scientific-metadata | Proxy reads and authored writes, worker reads and writes derived records |
-| pending | cuahsi-workflows-hs-check-scientific-pending | Proxy and publication service record intents, worker lists, reads and conditionally acknowledges |
+A private check counted seven auth rows (including the visitor), two groups and sixteen resources at freeze. The cutover retained all rows, without attempting to classify user content by owner. Source and destination matched for 31 data objects (13,018 bytes) and 419 metadata objects (2,608,496 bytes). These counts exclude later test objects. The transferred 2.50 MiB costs under $0.001/month for the original bytes alone. At list price 450 creates plus three class B checks each cost about $0.0028 before lists, retries, soft deletes and test writes. Regular polling is a separate ongoing operation cost.
 
-Keep the existing `-code` bucket exclusively for releases. Enforce uniform bucket access, public access prevention, service-specific least privilege, audit logging and versioning for data and metadata. Design retention for previous generations, abandoned uploads, pending markers and soft deletes before enabling cleanup. GCS versioning alone does not enforce publication immutability.
+The old release was pinned to a verified archive that routed both repository buckets to its local development backend. The application migration uses the same SQLite and Keycloak PostgreSQL volumes, Atlas Local index, account identifiers, membership and resource records. A new Redis queue begins with durable GCS work markers. Existing credentials and roles stay in their original stores. No relational conversion, public bucket, hosted Atlas, new gateway or host replacement is involved.
 
-A VM's attached identity is normally reachable through the metadata server. Do not grant object rights to every container. Require a reviewed, keyless credential boundary such as one isolated storage agent with restricted metadata-server access, authenticated local callers, per-role object and prefix checks and a narrowly scoped attached identity. Explicitly test denial from web, Keycloak, search and unrelated processes, including impersonation paths. The Cloud Run gateways need no bucket roles. Deny direct public reads and all client access to pending and protected records.
+The private regional pre-switch snapshot `hs-check-scientific-pre-gcs-20261230-2108` initially reported 62,789,696 billed bytes, roughly $0.003/month if unchanged. This was a running-disk snapshot. It supplements the frozen SQLite backup and retained original object volume. A complete snapshot restore has not been proven. The original containers and storage must stay inactive and available pending a separate disposal decision.
 
-## Controlled cutover and rollback
+The transfer rejects source versioning and unexpected destinations. It copies a frozen source, verifies each destination SHA-256 and metadata, and checks the complete key set. Existing imported validators remain available for immutable references. Newly created or replaced objects receive opaque, generation-derived validators. All normal writes use GCS generation preconditions. No legacy data is rewritten to change historical identifiers.
 
-- **Before copying**, agree on one-time spend and a maintenance window. Record VM, release, IAM, configuration and database versions. Quiesce writers and drain Redis and Celery. Capture consistent disk and application backups including SQLite, Keycloak PostgreSQL, MinIO, Atlas and queue state. Restore to an isolated environment and prove recovery before relying on them. Never expose credentials in logs.
-- **Inventory and stage** every resource, file identity, logical key, relevant version and delete marker, authored sidecar, receipt, raw extraction, immutable output, trace and manifest. Include all user-created data. Preserve object bytes, content headers, actor and identity metadata. Use resumable create-only copies with per-version SHA-256 and a protected mapping of source version to destination generation. Reconcile counts, bytes and hashes including zero-length objects. Reject collisions and unmapped historical references. Do not rewrite immutable manifests.
-- **Validate before enabling writes.** Recheck final deltas under freeze. GCS generation-based ETags differ from MinIO validators. Invalidate caches, require fresh reads and reject stale writes. Reconcile embedded legacy validators without losing file identity or history. Compare database checksums, IDs, memberships, grants, active accounts and subjects, published flags and DOIs. Verify Keycloak sign-in, My Resources, search and facet visibility, download hashes and denial with revoked keys. Keep the old volumes intact. Prefer a bounded read-only switch first.
-- **Switch only with approval.** Enable one writer and one queue consumer path. Monitor errors, generations and throughput. Before accepting writes, rollback means restoring the original release and MinIO configuration. After new writes, freeze again and reconcile a verified reverse delta including identity, versions, withdrawals and lifecycle changes before returning to MinIO. Rehearse this first. Do not remove MinIO, snapshots or old versions until a separate retention and recovery review.
+For rollback, close both write paths, drain and inspect pending work and preserve new account and database state. Before new writes, stop the new stack and restore the original startup metadata, network bindings and containers. After new writes, also reconcile a reverse delta including deleted paths, source records, protected data, publication and the search index. Verify the restored service with read-only comparisons before reopening either entry point. The initial switch can automatically revert during private read checks. Once the gateways open, failures require operator review. The signed write checks run after reopening. Never restore a stale SQLite file over a newer account database.
 
-## Incremental budget
+## Verification
 
-At the low assumptions, 50 GiB of billed objects adds $1/month and the operation allowance adds $1.15. The existing 50 GiB state disk remains billed even after cutover. Higher assumptions add $23/month to the same 50 GiB state allocation with higher compute and traffic. The historical higher model already allowed $20 more disk, so the net difference is $3/month. Separately price snapshot bytes, any temporary clone, retained duplicates and verification traffic before approval. At [regional Standard rates](https://cloud.google.com/storage/pricing), each additional 10,000 writes plus 10,000 reads costs about $0.054 before retries and extra metadata requests. Actual objects, versions, retention period and recovery time remain unmeasured.
+The first readiness check hit a blocked path. The corrected OpenID discovery check returned 200 and the repeat transfer matched every imported object. The service opened with no running MinIO container. The original four reviewer and fixture logins passed through the VM web ingress. My Resources and Discover returned matching RiverLab subsets of 7, 3, 5 and 2. Checks covered both groups, a private denial, GeoTIFF metadata, 16 file downloads and logout.
+
+The post-switch test registered two synthetic users and created two resources. It exercised the public HTTPS S3 gateway with boto3, including signed list, upload, byte round trip, conditional writes, grant and revoke using the same key, concurrent writers, GeoTIFF processing, Atlas visibility, PROV-O sources, pinned historical manifests and mock publication freeze. The external web gateway redirected to Google sign-in and unsigned S3 returned 403. IAP retained exactly three members. Interactive Google login was not tested. Local Chromium covered registration and session handling. The worker interruption and replay exercise used the isolated local stack.
+
+## Disk sizing and recovery
+
+Pre-cutover host measurements in MiB, rounded up by du. The attached 50 GiB state filesystem reported 309 MiB used including old objects. The 30 GiB boot filesystem reported 10,079 MiB used. Docker reported 7.128 GB of images and 1.902 GB of build cache. Shared layers can overlap, so use filesystem high water marks instead of adding these figures.
+
+| State component | Before cutover, MiB |
+|---|---:|
+| SQLite volume including ACLs | 1 |
+| Keycloak PostgreSQL | 68 |
+| Atlas Local database, search and configuration | 225 |
+| Redis queue | 1 |
+| Prior objects retained for reversal | 8 |
+| Docker container directory including logs | 9 |
+
+After cutover the VM reported 11,046 MiB boot and 310 MiB state used, including retained rollback assets. Docker reported 7.939 GB images and 1.902 GB build cache. SQLite used at most 1 MiB, Keycloak PostgreSQL 68 MiB, Atlas and search/configuration 222 MiB, the new queue at most 1 MiB and container directories 12 MiB.
+
+Fresh state defaults to **10 GiB**, the minimum returned for pd-balanced in us-central1-a. Use a working budget of 4 GiB for Atlas including rebuilds, 1 GiB for databases, 1 GiB for queue and working space, 2 GiB for logs and runtime files and 2 GiB free. These are limits to monitor, not observed load peaks. The single extraction process reads small TIFFs in memory. Local rehearsal left 36 KiB under worker /tmp. Neither this nor the cloud samples establish peak temporary usage. For larger catalogs measure the index during rebuild and grow before the working budget is exceeded. Retain 30 GiB boot for image unpacking, build cache and rollback releases.
+
+Keep Docker's rotating local log driver, monitor both filesystems, object history, queue drain and build cache. Configure alerts at 70% and 85% used before expanding testing. Stop uploads or builds at the upper threshold. Review old unreferenced build cache and rotated logs first. Never prune volumes, retained images or backups as routine cleanup. These alerts are proposed, not installed.
+
+GCE disks [cannot shrink in place](https://cloud.google.com/compute/docs/disks/resize-persistent-disk). A future downsize requires quiescing writers, a new private backup and a separate 10 GiB disk. Restore application-consistent database dumps and volume data at file level, preserving permissions. Do not block-copy a 50 GiB filesystem into a smaller device. Verify credentials, identity subject mappings, resource and group keys, grants, search and DOI states before switching the mount. Keep the original disk for rollback, reconcile subsequent changes before reverting, and obtain separate disposal approval. No savings accrue until the old allocation is retired.
+
+After the smoke test, GCS contained 33 current file objects, 457 metadata objects including 18 dataset summaries and 52 manifests, and zero pending markers. The original 31 file and 419 metadata objects still carried their import validators.

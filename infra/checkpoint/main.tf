@@ -177,6 +177,9 @@ resource "google_compute_instance" "state" {
     bucket     = google_storage_bucket.code.name
     object     = var.vm_release == "" ? google_storage_bucket_object.current.name : google_storage_bucket_object.vm_release[0].name
     sha        = var.vm_release == "" ? local.sha : var.vm_release
+    image_sha  = var.vm_image_sha
+    vm_stage   = file("${path.module}/../vm/stage.sh")
+    vm_smoke   = file("${path.module}/../vm/smoke.py")
     use_gcs    = var.vm_release != ""
   })
   depends_on = [google_storage_bucket_iam_member.reader, google_secret_manager_secret_iam_member.configuration]
