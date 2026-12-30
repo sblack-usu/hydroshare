@@ -27,4 +27,4 @@ Evaluate **A, permission-aware access delegation through standard S3 clients**, 
 | Both capabilities | Compare the benefits and support costs of offering both profiles from a single codebase. |
 | Standard repository functions | Where generic features suffice, compare the standalone trial with a service such as [Zenodo](https://about.zenodo.org/) or a community-supported platform such as [InvenioRDM](https://inveniosoftware.org/products/rdm/) on workflow fit, cost and preservation. |
 
-[Evidence to collect](architecture-checkpoint-assessment.md#evaluating-repository-approaches) includes a local S3 client exercise because the minimum cloud trial keeps the proxy internal. An untested use case remains open. No platform decision has been made.
+The proposed S3-compatible HTTPS endpoint would let standard remote clients use the standalone application’s own authorization. [Local tests](../../tests/integration/scoped_test.py) cover scoped access and revocation. Deployment and [remote testing](architecture-checkpoint-assessment.md#remote-s3-client-validation) with boto3, s3fs and the AWS CLI remain pending. No platform decision has been made.

@@ -37,10 +37,18 @@ The split deferred file detail, used a coalesced batch and excluded Atlas write 
 
 Use the two profiles to test separate hypotheses. For each, record a recurring use case, the user’s current alternative, observed task completion and errors, reviewer feedback and expected frequency. Compare measured operating costs with estimated ongoing support, security and upgrade effort. Mark missing evidence as unresolved. Proposed features do not count as benefits.
 
-- **A · Permission-aware S3 delegation.** In the generic profile, ask a colleague to use a standard S3 client with short-lived credentials to read and write one shared resource. Verify denial outside the resource and after revocation with the same credentials. Compare the steps and support burden with their existing file workflow. Run this exercise locally using the [scoped client test](../../tests/integration/scoped_test.py). The [minimum cloud trial](../../infra/checkpoint/README.md) exercises browser and API access only. It cannot establish remote S3 usability or the cost of securing a remote endpoint.
+- **A · Permission-aware S3 delegation.** Ask a colleague to read and write a shared resource with a standard S3 client. Compare the steps and support burden with their current workflow. The [local boto3 test](../../tests/integration/scoped_test.py) verified signed transfers, resource scope, direct and group revocation and publication freeze. [Remote validation](#remote-s3-client-validation) remains pending.
 - **B · Configurable scientific content types.** Ask a researcher to interpret the same GeoTIFF in each profile. Check whether automatic extraction, editable band metadata, source attribution and map display improve interpretation or reduce manual entry. Record corrections, processing delays and the effort to maintain extractors, schemas and views. GeoTIFF is the tested example. Other formats need separate evidence.
 
 Either capability can be useful independently, and some workflows may benefit from both. Compare [repository approaches](checkpoint-response.md#evaluating-repository-approaches) against observed needs. Consider generic HydroShare for delegated S3 access and compare scientific workflows with available community extensions. Where standard functions suffice, include [Zenodo](https://about.zenodo.org/) and [InvenioRDM](https://inveniosoftware.org/products/rdm/) in the comparison. Evaluate workflow fit, preservation, staffing and costs before drawing conclusions.
+
+### Remote S3 client validation
+
+The proposed S3-compatible HTTPS endpoint would use the standalone application’s own authorization. Clients would sign requests with SigV4 using short-lived, resource-scoped credentials from the application. The proxy would check current permissions on each request. Deployment requires separate approval and falls outside the current trial estimate.
+
+After approval, test listing, reads and conditional uploads with boto3, s3fs and the AWS CLI. Verify checksums and extraction. Check that the same credentials deny access outside the resource and after revoking direct or group access. Confirm publication blocks writes. Record client settings, transfer times, failures and incremental request, compute and network costs.
+
+The [current authorization rules](../../repository_api/auth.py) allow single-object uploads. Multipart operations still need authorization and testing, including completion, abort and revocation mid-upload. If using a Cloud Run HTTP/1 server, the [32 MiB request limit](https://cloud.google.com/run/quotas) applies to each request. Test a larger object with parts below the applicable request limits before claiming large-file support.
 
 ## Remaining trial work
 
