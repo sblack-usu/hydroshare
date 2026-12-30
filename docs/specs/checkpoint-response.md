@@ -20,8 +20,6 @@
 
 HydroShare has two distinguishing capabilities. It delegates access through standard S3 clients according to resource permissions, and it supports configurable scientific content types for metadata extraction, editing, display and discovery. Evaluate the value of each capability relative to a generic repository. If neither adds meaningful value, evaluate a community-supported alternative such as [Zenodo](https://about.zenodo.org/) or [InvenioRDM](https://inveniosoftware.org/products/rdm/).
 
-The proposed S3-compatible HTTPS endpoint would let standard remote clients use the standalone application’s own authorization. [Local tests](../../tests/integration/scoped_test.py) cover scoped access and revocation. Deployment and [remote testing](architecture-checkpoint-assessment.md#remote-s3-client-validation) with boto3, s3fs and the AWS CLI remain pending. No platform decision has been made.
-
 ## Migration approach
 
 [Production migration](architecture-checkpoint-assessment.md#future-migration-plan--outside-the-trial) is outside the trial. [Local PostgreSQL tests](../standalone/COMPATIBILITY.md) read and wrote a representative synthetic legacy schema without views or row conversion. Production compatibility remains unverified.
