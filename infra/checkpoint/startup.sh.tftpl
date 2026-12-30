@@ -21,8 +21,10 @@ printf '%s\n' '[Unit]' 'RequiresMountsFor=/srv/checkpoint' >/etc/systemd/system/
 echo '{"data-root":"/srv/checkpoint/docker","log-driver":"local"}' >/etc/docker/daemon.json
 systemctl daemon-reload
 systemctl restart docker
-# Deny instance metadata access from user-facing containers.
-iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
+# Permit GCE DNS on the metadata address while blocking metadata access.
+for protocol in tcp udp; do
+iptables -C DOCKER-USER -d 169.254.169.254 -p "$protocol" ! --dport 53 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -p "$protocol" ! --dport 53 -j REJECT
+done
 cd /run/checkpoint
 python3 - <<'PY'
 import base64, hashlib, json, re, time
@@ -61,10 +63,33 @@ export COMPOSE_PROJECT_NAME=hscheckpoint PROFILE=${profile} PRIVATE_IP=${ip} CHE
 export ACCOUNT_PATH=/run/checkpoint/users.json
 compose() { docker compose --env-file /run/checkpoint/config.env -f compose.yaml -f infra/checkpoint/cloud.yaml "$@"; }
 compose config -q
+# Same upstream revision as the local proof. The original Quay tag is unavailable.
+export MINIO_IMAGE=docker.io/bitnamilegacy/minio@sha256:d09e65bc8559072fa4e39812fe592af07790d15dbbccf4c029d5142ec3b87221
 compose build api worker proxy
+compose run --rm --no-deps --user 0:0 --entrypoint chown minio 1001:0 /data
 compose up -d --no-build --force-recreate --pull missing
-for attempt in $(seq 1 90); do
-  if curl -fsS http://${ip}:8000/api/config >/dev/null; then exit 0; fi
-  sleep 2
-done
-exit 1
+python3 - <<'PY'
+import base64, json, time
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import URLError
+user, password = next(iter(json.loads(Path('/run/checkpoint/users.json').read_text()).items()))
+headers = {'Authorization': 'Basic ' + base64.b64encode((user + ':' + password).encode()).decode()}
+def get(path):
+    with urlopen(Request('http://${ip}:8000/api/' + path,headers=headers),timeout=8) as response:
+        return json.load(response)
+for attempt in range(90):
+    try:
+        cfg=get('config')
+        assert cfg['profile']=='${profile}' and cfg['doiMode']=='mock'
+        assert ('GeoTIFF' in cfg['types']) == ('${profile}'=='scientific')
+        assert get('session?require=true')['username']==user
+        assert 'resources' in get('my-resources')
+        assert isinstance(get('discover/search'),list)
+        print('Checkpoint ready: ${profile}, mock DOI, local login, workspace and discovery OK')
+        break
+    except URLError:
+        if attempt==89:
+            raise
+        time.sleep(2)
+PY

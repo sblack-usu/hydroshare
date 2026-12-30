@@ -2,7 +2,7 @@
 
 [Checkpoint](../../docs/specs/checkpoint-response.md) · [Costs and measurement](COST.md) · [Terraform](main.tf) · [VM startup](startup.sh.tftpl)
 
-**Prepared for review. No cloud resources created.** This is a short-lived internal evaluation using synthetic data. No production database, bucket, identity provider, existing state or import is required.
+**Scientific trial deployed.** VM smoke checks passed for configuration, mock DOI mode, local login, workspace and discovery. Named-user browser verification and measured billing remain open. This is a short-lived internal evaluation using synthetic data. No production database, bucket, identity provider, existing state or import is required.
 
 ## Why a hybrid deployment
 
