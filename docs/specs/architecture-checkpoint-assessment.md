@@ -12,7 +12,7 @@
 
 **(c) Tiered data protection.** Resource data now resides in GCS directly, allowing bucket-level lifecycle and storage-class policies. Autoclass moves infrequently accessed data to lower-cost classes, including Archive. Separating data by bucket makes it possible to apply different retention, backup and redundancy policies to published resources, private data and temporary workspaces. The archive-only proof of concept should inform those policies. Storage-class tiering is in place. The precise redundancy and recovery guarantees for each tier still need to be documented and validated.
 
-The [standalone trial](../../infra/checkpoint/COST.md) uses a Cloud Run entry point and an always-on VM with MinIO on a single zonal data disk. Only the entry point scales to zero. Recovery testing falls outside the trial estimate.
+The [standalone trial](../../infra/checkpoint/COST.md) uses a Cloud Run entry point and an always-on VM with MinIO on a single zonal data disk. The web and S3 entry points scale to zero. Recovery testing falls outside the trial estimate.
 
 ## Demonstrated locally
 
@@ -39,11 +39,9 @@ HydroShare has two distinguishing capabilities. It delegates access through stan
 
 ### Remote S3 client validation
 
-The proposed S3-compatible HTTPS endpoint would use the standalone application’s own authorization. Clients would sign requests with SigV4 using short-lived, resource-scoped credentials from the application. The proxy would check current permissions on each request. Deployment requires separate approval and falls outside the current trial estimate.
+The scientific trial now offers [direct S3 access](../../infra/checkpoint/S3.md) using the application’s own authorization. The proxy checks current permissions on each request with 15-minute resource-scoped credentials. From a Mac, [boto3 and AWS CLI tests](../../tests/integration/remote_s3_check.py) verified a conditional upload, listing, reads and a SHA-256 download. Anonymous requests, invalid signatures and access to another private resource failed. Revocation blocked listing, reads and writes before the credentials expired.
 
-After approval, test listing, reads and conditional uploads with boto3, s3fs and the AWS CLI. Verify checksums and extraction. Check that the same credentials deny access outside the resource and after revoking direct or group access. Confirm publication blocks writes. Record client settings, transfer times, failures and incremental request, compute and network costs.
-
-The [current authorization rules](../../repository_api/auth.py) allow single-object uploads. Multipart operations still need authorization and testing, including completion, abort and revocation mid-upload. If using a Cloud Run HTTP/1 server, the [32 MiB request limit](https://cloud.google.com/run/quotas) applies to each request. Test a larger object with parts below the applicable request limits before claiming large-file support.
+The proxy limits uploads to 10 MiB, below the Cloud Run [HTTP/1 limit](https://cloud.google.com/run/quotas) of 32 MiB per request. Multipart uploads are unsupported. Remote s3fs compatibility, group revocation, publication freeze and incremental operating costs remain to be measured.
 
 ## Remaining trial work
 

@@ -167,15 +167,16 @@ resource "google_compute_instance" "state" {
     scopes = ["cloud-platform"]
   }
   metadata_startup_script = templatefile("${path.module}/startup.sh.tftpl", {
-    origin  = google_cloud_run_v2_service.web.uri
-    ip      = google_compute_address.backend.address
-    profile = var.profile
-    project = var.project
-    secret  = var.secret_id
-    version = var.secret_version
-    bucket  = google_storage_bucket.code.name
-    object  = google_storage_bucket_object.current.name
-    sha     = local.sha
+    s3_overlay = var.remote_s3 ? file("${path.module}/s3.yaml") : ""
+    origin     = google_cloud_run_v2_service.web.uri
+    ip         = google_compute_address.backend.address
+    profile    = var.profile
+    project    = var.project
+    secret     = var.secret_id
+    version    = var.secret_version
+    bucket     = google_storage_bucket.code.name
+    object     = google_storage_bucket_object.current.name
+    sha        = local.sha
   })
   depends_on = [google_storage_bucket_iam_member.reader, google_secret_manager_secret_iam_member.configuration]
 }

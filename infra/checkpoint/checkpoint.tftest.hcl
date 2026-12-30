@@ -58,3 +58,14 @@ run "reject_anonymous" {
   }
   expect_failures = [var.colleagues]
 }
+run "signed_s3_only" {
+  command = plan
+  variables {
+    profile   = "scientific"
+    remote_s3 = true
+  }
+  assert {
+    condition     = google_cloud_run_v2_service.web.iap_enabled && google_cloud_run_v2_service.s3[0].invoker_iam_disabled && google_cloud_run_v2_service.s3[0].template[0].scaling[0].min_instance_count == 0 && google_cloud_run_v2_service.s3[0].template[0].scaling[0].max_instance_count == 1 && one(google_compute_firewall.s3[0].source_ranges) == "10.73.2.0/26" && one(one(google_compute_firewall.s3[0].allow).ports) == "9000"
+    error_message = "Separate signed S3 ingress from IAP and only allow the dedicated subnet to reach the proxy."
+  }
+}

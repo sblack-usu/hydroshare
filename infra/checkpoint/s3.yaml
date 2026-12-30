@@ -1,0 +1,5 @@
+# Private interface only. The scoped S3 gateway is the only service published here.
+services:
+  proxy:
+    ports: !override ["${PRIVATE_IP:?}:${S3_GATEWAY_PORT:-9000}:9000"]
+    command: python -m uvicorn repository_api.gateway:app --host 0.0.0.0 --port 9000 --no-access-log --no-proxy-headers
