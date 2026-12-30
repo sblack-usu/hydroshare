@@ -4,7 +4,7 @@
 
 This revision supersedes the [earlier response](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/checkpoint-response.md) and [assessment](https://github.com/sblack-usu/hydroshare/blob/f37c18e9e/docs/specs/architecture-checkpoint-assessment.md) for this decision. The trial asks what an independent instance costs and how its capabilities meet user needs. The earlier integration estimate and shared-cost allocation no longer apply. There is no existing system to adapt in this trial.
 
-**Trial update.** The restricted scientific deployment passed restart checks. RiverLab has eight resources, 16 verified files including two GeoTIFFs, three synthetic collaborators and two groups. The reviewer sees seven examples through My Resources and Discover. IAP currently admits only the approved reviewer. [Native PostgreSQL](../standalone/COMPATIBILITY.md) and Keycloak passed local tests for preserved IDs, signup, group sharing and revocation. Cloud Keycloak rollout and an authenticated browser check are pending.
+**Trial update.** The restricted scientific deployment passed restart checks. RiverLab has eight resources, 16 verified files including two GeoTIFFs, three synthetic collaborators and two groups. The reviewer sees seven examples through My Resources and Discover. IAP currently admits only the approved reviewer. [Native PostgreSQL](../standalone/COMPATIBILITY.md) and Keycloak passed local tests for preserved IDs, signup, group sharing and revocation. Cloud Keycloak passed signup without email verification, login and logout at the VM ingress. Repository records remain on SQLite. The authenticated browser path through Google IAP still needs confirmation.
 
 ## Progress against refactor objectives
 

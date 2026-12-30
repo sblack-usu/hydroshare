@@ -3,7 +3,7 @@
 locals {
   name    = "hs-check-${var.profile}"
   zone    = "${var.region}-${var.zone_suffix}"
-  release = "${path.module}/release.tgz"
+  release = "${path.module}/oidc.tgz"
   sha     = fileexists(local.release) ? filesha256(local.release) : "missing"
   labels  = { purpose = "hs-checkpoint", profile = var.profile }
 }
@@ -54,13 +54,12 @@ resource "google_storage_bucket" "code" {
   labels                      = local.labels
 }
 resource "google_storage_bucket_object" "previous" {
-  count  = fileexists("${path.module}/previous.tgz") ? 1 : 0
-  name   = "${filesha256("${path.module}/previous.tgz")}.tgz"
+  count  = fileexists("${path.module}/release.tgz") ? 1 : 0
+  name   = "${filesha256("${path.module}/release.tgz")}.tgz"
   bucket = google_storage_bucket.code.name
-  source = "${path.module}/previous.tgz"
+  source = "${path.module}/release.tgz"
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [source]
   }
 }
 resource "google_storage_bucket_object" "current" {

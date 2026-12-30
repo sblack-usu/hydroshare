@@ -20,4 +20,4 @@ cid=$(docker create hs-release-identity)
 docker cp "$cid:/opt/keycloak/providers/hydroshare.jar" "$tmp/hydroshare.jar"
 docker rm "$cid" >/dev/null
 echo "$tree" > "$tmp/REVISION"
-COPYFILE_DISABLE=1 tar -czf infra/checkpoint/release.tgz -C "$tmp" REVISION hydroshare.jar compose.yaml repository_api hs_access_control hs_s3_auth hs_s3_proxy hs_cloudnative_schemas hs_extract hs_event_s3 hs_discover/search_indexes discovery-atlas/frontend/dist infra/checkpoint/cloud.yaml infra/checkpoint/identity.yaml infra/checkpoint/identity-start.sh infra/checkpoint/router.conf infra/checkpoint/realm.py infra/checkpoint/before.py infra/checkpoint/smoke.py infra/keycloak
+COPYFILE_DISABLE=1 tar -czf infra/checkpoint/oidc.tgz -C "$tmp" REVISION hydroshare.jar compose.yaml repository_api hs_access_control hs_s3_auth hs_s3_proxy hs_cloudnative_schemas hs_extract hs_event_s3 hs_discover/search_indexes discovery-atlas/frontend/dist infra/checkpoint/cloud.yaml infra/checkpoint/identity.yaml infra/checkpoint/identity-start.sh infra/checkpoint/router.conf infra/checkpoint/realm.py infra/checkpoint/before.py infra/checkpoint/smoke.py infra/keycloak
