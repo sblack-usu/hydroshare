@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from attrs import define as _attrs_define
+
+from ..models.change_role import ChangeRole
+
+T = TypeVar("T", bound="Change")
+
+
+@_attrs_define
+class Change:
+    """
+    Attributes:
+        role (ChangeRole):
+    """
+
+    role: ChangeRole
+
+    def to_dict(self) -> dict[str, Any]:
+        role = self.role.value
+
+        field_dict: dict[str, Any] = {}
+
+        field_dict.update(
+            {
+                "role": role,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        role = ChangeRole(d.pop("role"))
+
+        change = cls(
+            role=role,
+        )
+
+        return change

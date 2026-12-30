@@ -1,0 +1,5 @@
+generated/build/
+generated/*.egg-info/
+.ipynb_checkpoints/
+.venv/
+dist/
